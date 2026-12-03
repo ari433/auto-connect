@@ -44,6 +44,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
  * missing/richer specification fields are filled in.
  */
 export async function enrichVehicleDetail(base: Vehicle): Promise<Vehicle> {
+  // Each enrichment is one upstream request. Carapis quota is per request
+  // (Free = 100/day), so per-visitor calls would starve the daily sync.
+  // Off unless explicitly enabled on a paid plan.
+  if (process.env.CATALOG_DETAIL_ENRICH !== 'true') return base;
   const ref = idFromSlug(base.slug);
   if (!ref) return base;
 

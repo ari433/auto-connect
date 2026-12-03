@@ -25,6 +25,10 @@ export type CatalogMode = 'db' | 'live';
 function resolveMode(): CatalogMode {
   const explicit = process.env.CATALOG_SOURCE?.trim().toLowerCase();
   if (explicit === 'db' || explicit === 'live') return explicit;
+  // ENCAR API data may only be cached for 10 minutes and is never stored in
+  // the database, so when it is the configured source the storefront reads it
+  // through the live layer.
+  if (process.env.ENCAR_API_KEY && process.env.ENCAR_API_ENABLED !== 'false') return 'live';
   // No explicit choice: use the database when one is configured, else live.
   return process.env.DATABASE_URL ? 'db' : 'live';
 }

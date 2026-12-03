@@ -30,6 +30,7 @@ import type {
 } from '@/lib/providers/types';
 import { applyMarketplaceMarkup } from '@/lib/pricing/marketplace';
 import { inventorySnapshot } from './fallback-dataset';
+import { reserveCarapisRequest, QuotaExceededError } from '@/lib/quota';
 
 if (typeof window !== 'undefined') {
   throw new Error('The Carapis provider must never be imported on the client.');
@@ -73,13 +74,21 @@ const CONFIG = {
    */
   syncPageSize: Number(process.env.CARAPIS_SYNC_PAGE_SIZE ?? 200),
   syncMaxVehicles: Number(process.env.CARAPIS_SYNC_MAX_VEHICLES ?? 200_000),
+  /**
+   * Daily request budget for one sync run. Carapis counts quota per REQUEST
+   * (Free = 100/day), so the sync spends at most this many and leaves the rest
+   * as headroom. page_size 200 × 80 requests ≈ 16,000 listings per day.
+   */
+  syncMaxRequests: Number(process.env.CARAPIS_SYNC_MAX_REQUESTS ?? 80),
+  /** Filter upstream so quota is never spent on cars the dealership can't sell. */
+  syncMinYear: Number(process.env.CATALOG_MIN_YEAR ?? 2016),
   timeoutMs: Number(process.env.CARAPIS_TIMEOUT_MS ?? 15000),
   /**
    * When the API is unreachable AND no key is configured (local/offline dev),
    * fall back to the bundled snapshot so the platform is never empty. Disable
    * with CARAPIS_ALLOW_FALLBACK=false to force hard failures in production.
    */
-  allowOfflineFallback: process.env.CARAPIS_ALLOW_FALLBACK !== 'false',
+  allowOfflineFallback: process.env.NODE_ENV !== 'production' && process.env.CARAPIS_ALLOW_FALLBACK !== 'false',
 } as const;
 
 /* ── Typed errors ────────────────────────────────────────────────────────── */
@@ -235,6 +244,16 @@ async function fetchRaw(
       'Në pritje pas kufirit të kërkesave',
       429,
     );
+  }
+
+  // Every upstream request spends one slot of the shared daily quota first.
+  try {
+    await reserveCarapisRequest();
+  } catch (err) {
+    if (err instanceof QuotaExceededError) {
+      throw new CarapisError('RATE_LIMIT_EXCEEDED', err.message, 429);
+    }
+    throw err;
   }
 
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -616,6 +635,7 @@ export function mapToProviderVehicle(raw: RawVehicle): ProviderVehicle {
     // Source prices are USD → convert and apply the marketplace markup; the
     // landed-cost pricing engine is bypassed.
     priceEur: customerPriceFromUsd(priceUsd),
+    baseEur: priceUsd > 0 ? usdToEur(priceUsd) : undefined,
     imageUrls: extractImages(raw),
     equipment: Array.isArray(options) ? options.map((o) => str(o)).filter(Boolean) : [],
     conditionNotes: cleanDescription(str(pick(raw, 'description', 'condition'))) || undefined,
@@ -639,6 +659,11 @@ function cleanDescription(s: string): string {
 export async function fetchVehicleDetail(id: string): Promise<ProviderVehicle | null> {
   if (!id) return null;
   if (Date.now() < rateLimitedUntil) return null; // don't spend requests while capped
+  try {
+    await reserveCarapisRequest();
+  } catch {
+    return null; // daily quota reached (or counter unavailable) — no upstream call
+  }
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (CONFIG.apiKey) headers.Authorization = `Bearer ${CONFIG.apiKey}`;
 
@@ -655,6 +680,22 @@ export async function fetchVehicleDetail(id: string): Promise<ProviderVehicle | 
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** A failed request or a missing listing is not evidence of a sale. */
+export async function isConfirmedUnavailable(id: string): Promise<boolean> {
+  if (!CONFIG.apiKey || !id || Date.now() < rateLimitedUntil) return false;
+  try {
+    await reserveCarapisRequest();
+    const response = await fetch(`${CONFIG.baseUrl}${CONFIG.vehiclesPath}${encodeURIComponent(id)}/`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${CONFIG.apiKey}` },
+      cache: 'no-store', signal: AbortSignal.timeout(CONFIG.timeoutMs),
+    });
+    const payload = await response.json() as Record<string, unknown>;
+    if (response.status === 404) return payload.code === 'SOLD_OR_REMOVED';
+    if (!response.ok) return false;
+    return payload.is_available === false || payload.status === 'SOLD' || payload.status === 'sold';
+  } catch { return false; }
 }
 
 /* ── Offline fallback (dev only, no key) ─────────────────────────────────── */
@@ -710,16 +751,20 @@ async function* streamProviderPages(
   cap: number,
   sourceCode: string,
   startPageSize: number,
+  budget: { maxRequests?: number; filters?: CarQuery } = {},
 ): AsyncGenerator<ProviderVehicle[], boolean> {
   let pageSize = Math.max(5, Math.min(startPageSize, 200));
   let page = 1;
   let emitted = 0;
-  // Generous ceiling so a runaway loop can't page forever, sized to the cap.
-  const maxRequests = Math.ceil(cap / Math.max(1, pageSize)) + 50;
+  // Generous ceiling so a runaway loop can't page forever, sized to the cap —
+  // or the explicit per-run request budget (quota is counted per request).
+  const maxRequests =
+    budget.maxRequests ?? Math.ceil(cap / Math.max(1, pageSize)) + 50;
+  const filters = budget.filters ?? {};
   for (let req = 0; emitted < cap && req < maxRequests; req++) {
     let result: RawResult;
     try {
-      result = await fetchRaw({}, page, pageSize, sourceCode);
+      result = await fetchRaw(filters, page, pageSize, sourceCode);
     } catch (err) {
       // Likely the page size is above the API's cap — halve it and retry.
       if (err instanceof CarapisError && err.status === 400 && pageSize > 5) {
@@ -783,7 +828,10 @@ export const carapisProvider: VehicleProvider = {
     // Korea-only storefront must never silently ingest worldwide inventory just
     // because one request failed. On error the sync records partial/failed and
     // the live cache keeps serving — never the wrong country.
-    return yield* streamProviderPages(cap, CONFIG.sourceCode, CONFIG.syncPageSize);
+    return yield* streamProviderPages(cap, CONFIG.sourceCode, CONFIG.syncPageSize, {
+      maxRequests: CONFIG.syncMaxRequests,
+      filters: { yearMin: CONFIG.syncMinYear },
+    });
   },
 };
 

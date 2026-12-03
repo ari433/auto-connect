@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { carapisProvider } from '@/lib/providers/carapis';
+import { carapisProvider, isConfirmedUnavailable } from '@/lib/providers/carapis';
+import { acquireSyncLock } from '@/lib/quota';
 import type { ProviderVehicle, VehicleProvider } from '@/lib/providers/types';
 import { computePrice, getPricingConfig } from '@/lib/pricing/engine';
 import { buildVehicleSlug } from '@/lib/vehicles/slug';
@@ -26,7 +27,7 @@ export interface SyncOptions {
 
 export interface SyncResult {
   runId: string;
-  status: 'SUCCESS' | 'FAILED';
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED';
   fetched: number;
   created: number;
   updated: number;
@@ -79,9 +80,9 @@ function toVehicleData(v: ProviderVehicle): Prisma.VehicleUncheckedCreateInput {
     images: images as unknown as Prisma.InputJsonValue,
     description,
     sourcePriceKrw: v.priceKrw || null,
-    landedCostEur: v.priceEur ? null : breakdown.landedCostEur,
+    landedCostEur: v.priceEur ? (v.baseEur ?? null) : breakdown.landedCostEur,
     price,
-    marginEur: v.priceEur ? 0 : breakdown.marginEur,
+    marginEur: v.priceEur ? (v.baseEur ? v.priceEur - v.baseEur : 0) : breakdown.marginEur,
     featured: v.featured ?? false,
     syncedAt: new Date(),
   };
@@ -105,6 +106,12 @@ async function upsertBatch(batch: ProviderVehicle[]): Promise<void> {
         const { slug: _slug, featured: _featured, ...update } = data;
         await tx.vehicle.upsert({ where: { sourceRef: v.ref }, create: data, update });
       }
+      // Seen in the live feed again → it is for sale. Revive rows an earlier
+      // sweep retired; never touch manual RESERVED / IN_TRANSIT states.
+      await tx.vehicle.updateMany({
+        where: { sourceRef: { in: batch.map((v) => v.ref) }, status: 'SOLD' },
+        data: { status: 'AVAILABLE' },
+      });
     },
     { timeout: UPSERT_TX_TIMEOUT_MS },
   );
@@ -175,6 +182,32 @@ export async function runSync(
   provider: VehicleProvider = carapisProvider,
   options: SyncOptions = {},
 ): Promise<SyncResult> {
+  // Only one sync at a time across GitHub Actions, the Vercel cron fallback
+  // and manual admin triggers — they share one daily upstream quota.
+  const holder = `${provider.id}:${process.env.GITHUB_RUN_ID ?? process.env.VERCEL_DEPLOYMENT_ID ?? 'local'}:${Date.now()}`;
+  const release = await acquireSyncLock(holder);
+  if (!release) {
+    return {
+      runId: '',
+      status: 'SKIPPED',
+      fetched: 0,
+      created: 0,
+      updated: 0,
+      removed: 0,
+      message: 'Another inventory sync is already running',
+    };
+  }
+  try {
+    return await runSyncUnlocked(provider, options);
+  } finally {
+    await release().catch(() => undefined);
+  }
+}
+
+async function runSyncUnlocked(
+  provider: VehicleProvider,
+  options: SyncOptions,
+): Promise<SyncResult> {
   const retire = options.retire !== false;
   const deadline = options.softDeadlineMs ? Date.now() + options.softDeadlineMs : Infinity;
   const runStart = new Date();
@@ -231,7 +264,8 @@ export async function runSync(
   const updated = Math.max(0, fetched - created);
 
   // Drop listings with corrupted (outlier) source prices from the catalogue.
-  const pruned = fetched > 0 ? await prunePriceOutliers() : 0;
+  // Price outliers are not proof of invalid inventory. Never delete rows automatically.
+  const pruned = 0;
   if (pruned) {
     message = `${message ? message + ' ' : ''}${pruned} çmime të gabuara u hoqën.`;
   }
@@ -240,15 +274,34 @@ export async function runSync(
   // pull that actually returned vehicles. Never on an empty or partial run, or
   // we would sell off inventory that simply wasn't reached this time.
   let removed = 0;
-  if (completed && retire && fetched > 0) {
-    const result = await prisma.vehicle.updateMany({
-      where: {
-        syncedAt: { lt: runStart },
-        status: { in: ['AVAILABLE', 'RESERVED', 'IN_TRANSIT'] },
-      },
-      data: { status: 'SOLD' },
+  // Staleness sweep — runs after ANY run that reached the feed. The daily sync
+  // re-confirms every listing it can see; one not re-confirmed within
+  // CATALOG_STALE_HOURS is treated as sold/withdrawn and hidden. Conservative
+  // on purpose: a car that is still for sale but fell outside today's request
+  // budget is hidden until it is seen again (then revived above) — a sold car
+  // is never shown as available.
+  const staleHours = Number(process.env.CATALOG_STALE_HOURS ?? 50);
+  // Only trust a run that looks complete relative to the last good one: a run
+  // that broke off early (upstream errors, timeouts) must never hide inventory.
+  const lastGood = await prisma.syncRun.findFirst({
+    where: { status: 'SUCCESS', fetched: { gt: 0 }, id: { not: run.id } },
+    orderBy: { finishedAt: 'desc' },
+    select: { fetched: true },
+  });
+  const healthyRun = !lastGood || fetched >= Math.floor(lastGood.fetched * 0.8);
+  if (retire && fetched > 0 && staleHours > 0 && healthyRun && !message && provider.id === 'carapis') {
+    const cutoff = new Date(runStart.getTime() - staleHours * 3_600_000);
+    const candidates = await prisma.vehicle.findMany({
+      where: { syncedAt: { lt: cutoff }, status: 'AVAILABLE' },
+      select: { id: true, sourceRef: true }, orderBy: { syncedAt: 'asc' }, take: 10,
     });
-    removed = result.count;
+    for (const candidate of candidates) {
+      if (Date.now() >= deadline) break;
+      if (await isConfirmedUnavailable(candidate.sourceRef)) {
+        const result = await prisma.vehicle.updateMany({ where: { id: candidate.id, status: 'AVAILABLE', syncedAt: { lt: cutoff } }, data: { status: 'SOLD' } });
+        removed += result.count;
+      }
+    }
   }
 
   await prisma.syncRun.update({

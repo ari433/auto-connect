@@ -17,14 +17,9 @@
  * the rest of the pricing configuration.
  */
 
-function num(env: string | undefined, fallback: number): number {
-  const parsed = env ? Number(env) : NaN;
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-const THRESHOLD_EUR = num(process.env.PRICING_MARKUP_THRESHOLD_EUR, 10_000);
-const MARKUP_LOW_EUR = num(process.env.PRICING_MARKUP_LOW_EUR, 2_000);
-const MARKUP_HIGH_EUR = num(process.env.PRICING_MARKUP_HIGH_EUR, 3_000);
+const THRESHOLD_EUR = 10_000;
+const MARKUP_LOW_EUR = 2_000;
+const MARKUP_HIGH_EUR = 3_000;
 
 /**
  * Turn an imported base price (EUR) into the final customer-facing price.
@@ -33,6 +28,10 @@ const MARKUP_HIGH_EUR = num(process.env.PRICING_MARKUP_HIGH_EUR, 3_000);
  */
 export function applyMarketplaceMarkup(baseEur: number): number {
   if (!Number.isFinite(baseEur) || baseEur <= 0) return 0;
-  const markup = baseEur <= THRESHOLD_EUR ? MARKUP_LOW_EUR : MARKUP_HIGH_EUR;
-  return Math.round(baseEur) + markup;
+  // Compare on the same whole-euro base that is shown/stored, so a base that
+  // rounds to exactly the threshold (e.g. €10,000.40) gets the ≤ tier.
+  const base = Math.round(baseEur);
+  if (base <= 0) return 0;
+  const markup = base <= THRESHOLD_EUR ? MARKUP_LOW_EUR : MARKUP_HIGH_EUR;
+  return base + markup;
 }

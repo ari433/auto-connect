@@ -13,7 +13,7 @@ import type { NextRequest } from 'next/server';
 export const ADMIN_COOKIE = 'ac_admin';
 
 export function adminTokenConfigured(): boolean {
-  return Boolean(process.env.ADMIN_TOKEN);
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.ADMIN_TOKEN);
 }
 
 /** Check a raw token against the configured admin token. */

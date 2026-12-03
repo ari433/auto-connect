@@ -198,3 +198,22 @@ model PageView {
   @@index([visitorId])
   @@index([path])
 }
+
+/// Global daily request counter for upstream APIs (Carapis Free = 100/day).
+/// Every Carapis HTTP request — sync pages, retries, fallback runs, detail
+/// fetches — reserves a slot here first, atomically.
+model ApiQuota {
+  provider  String
+  day       DateTime @db.Date
+  used      Int      @default(0)
+  updatedAt DateTime @default(now())
+
+  @@id([provider, day])
+}
+
+/// Single-row mutex: only one inventory sync may run at a time.
+model SyncLock {
+  id         Int       @id
+  holder     String?
+  acquiredAt DateTime?
+}

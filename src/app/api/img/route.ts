@@ -51,7 +51,8 @@ export async function GET(req: NextRequest) {
         Referer: 'https://autoconnect-korea.com/',
         Accept: 'image/avif,image/webp,image/jpeg,image/*,*/*;q=0.8',
       },
-      cache: 'force-cache',
+      cache: 'no-store',
+      redirect: 'error',
       signal: controller.signal,
     });
 
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
 
     const contentType = upstream.headers.get('content-type') ?? 'image/jpeg';
     // Reject the broken multipart response defensively.
-    if (contentType.includes('multipart')) {
+    if (!contentType.startsWith('image/')) {
       return new Response('unrenderable upstream', { status: 502 });
     }
 
@@ -70,7 +71,8 @@ export async function GET(req: NextRequest) {
       headers: {
         'Content-Type': contentType,
         // Immutable: an Encar photo URL never changes its bytes.
-        'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
+        'Cache-Control': 'public, max-age=300, s-maxage=300',
+        'X-Content-Type-Options': 'nosniff',
       },
     });
   } catch {
