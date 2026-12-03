@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { fetchCars, CarapisError, carapisStatus } from '@/lib/providers/carapis';
 import { vehicleToCar } from '@/lib/inventory/from-db';
+import { inventoryDatabaseWhere, parseInventoryQuery } from '@/lib/inventory/query';
 import { prisma } from '@/lib/prisma';
 import type { Car, CarQuery } from '@/types/car';
 
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic';
  * GET /api/inventory
  *
  * The ONLY vehicle endpoint the frontend calls. Runs server-side; the Carapis
- * key never reaches the browser. Returns a `Car[]` sorted by price (KRW) in
+ * key never reaches the browser. Returns a `Car[]` sorted by customer price (EUR) in
  * DESCENDING order — highest price first.
  *
  * Source is selected by INVENTORY_SOURCE:
@@ -21,34 +22,16 @@ export const dynamic = 'force-dynamic';
  */
 const SOURCE = process.env.INVENTORY_SOURCE ?? 'live';
 
-function parseQuery(req: NextRequest): CarQuery {
-  const p = req.nextUrl.searchParams;
-  const numeric = (key: string) => {
-    const v = p.get(key);
-    return v != null && v !== '' ? Number(v) : undefined;
-  };
-  return {
-    brand: p.get('brand') ?? undefined,
-    model: p.get('model') ?? undefined,
-    yearMin: numeric('year_min'),
-    yearMax: numeric('year_max'),
-    priceMin: numeric('price_min'),
-    priceMax: numeric('price_max'),
-    limit: numeric('limit'),
-    offset: numeric('offset'),
-  };
-}
-
-const byPriceKrwDesc = (a: Car, b: Car) => b.priceEUR - a.priceEUR;
+const byCustomerPriceDesc = (a: Car, b: Car) => b.priceEUR - a.priceEUR;
 
 export async function GET(req: NextRequest) {
-  const query = parseQuery(req);
+  const query = parseInventoryQuery(req.nextUrl.searchParams);
 
   try {
     const cars =
       SOURCE === 'db' ? await fromDatabase(query) : await fromLive(query);
 
-    cars.sort(byPriceKrwDesc);
+    cars.sort(byCustomerPriceDesc);
 
     return NextResponse.json(cars.map(({ encarUrl: _source, ...car }) => ({ ...car, priceKRW: 0 })), {
       headers: {
@@ -91,14 +74,8 @@ async function fromLive(query: CarQuery): Promise<Car[]> {
 
 async function fromDatabase(query: CarQuery): Promise<Car[]> {
   const rows = await prisma.vehicle.findMany({
-    where: {
-      status: { in: ['AVAILABLE', 'RESERVED', 'IN_TRANSIT'] },
-      ...(query.brand ? { brand: { equals: query.brand, mode: 'insensitive' } } : {}),
-      ...(query.model ? { model: { equals: query.model, mode: 'insensitive' } } : {}),
-      ...(query.yearMin != null || query.yearMax != null
-        ? { year: { ...(query.yearMin != null ? { gte: query.yearMin } : {}), ...(query.yearMax != null ? { lte: query.yearMax } : {}) } }
-        : {}),
-    },
+    where: inventoryDatabaseWhere(query),
+    orderBy: [{ price: 'desc' }, { id: 'asc' }],
     take: query.limit ?? 200,
     skip: query.offset ?? 0,
   });
