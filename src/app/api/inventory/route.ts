@@ -39,7 +39,7 @@ function parseQuery(req: NextRequest): CarQuery {
   };
 }
 
-const byPriceKrwDesc = (a: Car, b: Car) => b.priceKRW - a.priceKRW;
+const byPriceKrwDesc = (a: Car, b: Car) => b.priceEUR - a.priceEUR;
 
 export async function GET(req: NextRequest) {
   const query = parseQuery(req);
@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
 
     cars.sort(byPriceKrwDesc);
 
-    return NextResponse.json(cars, {
+    return NextResponse.json(cars.map(({ encarUrl: _source, ...car }) => ({ ...car, priceKRW: 0 })), {
       headers: {
         // Serve from the edge/browser cache briefly to smooth traffic bursts.
         'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',

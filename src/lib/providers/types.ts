@@ -53,6 +53,9 @@ export interface ProviderVehicle {
    * set, the pricing engine is bypassed and this value is used directly.
    */
   priceEur?: number;
+  /** Imported base price in EUR before Auto Connect's markup (shown in admin
+   * as real cost; customer price = baseEur + markup). */
+  baseEur?: number;
   imageUrls: string[];
   equipment: string[];
   /** Provider-side condition/notes used to build our own description. */

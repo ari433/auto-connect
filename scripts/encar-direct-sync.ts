@@ -1,4 +1,10 @@
 /**
+ * DISABLED — do not schedule. Encar's terms forbid commercial reuse or
+ * republication of listing data obtained from encar.com without Encar's prior
+ * written consent, robots.txt disallows the listing paths, and Encar blocks
+ * datacenter IPs. Use only if Auto Connect obtains written permission from Encar.
+ */
+/**
  * Full Encar catalogue synchronization — DIRECT source (no Carapis).
  *
  *   DATABASE_URL=... npm run db:sync:direct

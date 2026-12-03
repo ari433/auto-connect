@@ -46,6 +46,7 @@ import type {
   ProviderVehicle,
   VehicleProvider,
 } from '@/lib/providers/types';
+import { applyMarketplaceMarkup } from '@/lib/pricing/marketplace';
 
 if (typeof window !== 'undefined') {
   throw new Error('The encar-direct provider must never be imported on the client.');
@@ -251,6 +252,12 @@ function mapToProviderVehicle(listItem: RawListItem, detail: RawDetail): Provide
   const priceManwon = ad.price ?? listItem.Price ?? 0;
   const priceKrw = Math.round(priceManwon * 10_000);
   if (!priceKrw) return null;
+  // Customer price = KRW→EUR base + Auto Connect's stepped marketplace markup —
+  // the exact rule the Carapis path applies. Without priceEur the sync's
+  // listable filter saw price 0 and silently dropped every vehicle.
+  const baseEur = Math.round(priceKrw * CONFIG.fxKrwToEur);
+  const priceEur = applyMarketplaceMarkup(baseEur);
+  if (!priceEur) return null;
 
   const yearMonth = cat.yearMonth ?? String(listItem.Year ?? '');
   const year = Number(yearMonth.slice(0, 4)) || new Date().getFullYear();
@@ -276,6 +283,8 @@ function mapToProviderVehicle(listItem: RawListItem, detail: RawDetail): Provide
     exteriorColor: albanianColor(spec.colorName),
     seats: spec.seatCount || undefined,
     priceKrw,
+    priceEur,
+    baseEur,
     imageUrls: images,
     equipment: [], // Encar's option codes have no label in this response — never show raw codes.
     // No dealer / conditionNotes: never expose the Korean source identity or

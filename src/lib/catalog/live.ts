@@ -13,6 +13,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { carapisProvider, fetchVehicleDetail } from '@/lib/providers/carapis';
+import { withEmergencyQuota } from '@/lib/quota';
+import { encarApiProvider, fetchEncarCar, isEncarApiEnabled } from '@/lib/providers/encar-api';
 import { computePrice, getPricingConfig } from '@/lib/pricing/engine';
 import { buildVehicleSlug, idFromSlug } from '@/lib/vehicles/slug';
 import { isListableVehicle } from '@/lib/vehicles/listable';
@@ -33,8 +35,14 @@ import type {
 } from '@/types/vehicle';
 import type { VehicleQuery } from '@/lib/search/query';
 
-const TTL_MS = Number(process.env.CATALOG_LIVE_TTL_MS ?? 1_800_000);
-const LIVE_LIMIT = Number(process.env.CATALOG_LIVE_LIMIT ?? 40);
+// ENCAR API is the primary source when its key is configured. Its licence caps
+// server-side caching at 10 minutes: never persist it to disk and never serve
+// it older than that. Carapis remains the fallback.
+const ENCAR = isEncarApiEnabled();
+const TTL_MS = ENCAR
+  ? 600_000
+  : Number(process.env.CATALOG_LIVE_TTL_MS ?? 1_800_000);
+const LIVE_LIMIT = ENCAR ? Math.min(10_000, Number(process.env.ENCAR_API_PAGES ?? 1) * 500) : Number(process.env.CATALOG_LIVE_LIMIT ?? 40);
 // Fixed epoch so per-item timestamps are stable across renders (order-based).
 const EPOCH = Date.UTC(2026, 0, 1);
 
@@ -126,11 +134,30 @@ function writeDisk(items: Vehicle[]): void {
   }
 }
 
+/**
+ * This live layer is reached ONLY when the storefront database is empty or
+ * unreachable (see catalog/index.ts). In normal operation visitors are served
+ * from the database and never trigger upstream calls. In that emergency it
+ * refreshes at most once per CATALOG_LIVE_TTL_MS per server instance, spending
+ * the shared daily quota, so the site never drops to zero vehicles.
+ * CATALOG_EMERGENCY_LIVE=false disables even that (cache only).
+ */
+const EMERGENCY_LIVE = process.env.CATALOG_EMERGENCY_LIVE !== 'false';
+
 /** Fetch fresh data from the provider and update both caches. */
 function refresh(): Promise<Vehicle[]> {
+  if (!ENCAR && !EMERGENCY_LIVE) return Promise.resolve(cache?.items ?? []);
   if (inflight) return inflight;
-  inflight = carapisProvider
-    .fetchInventory({ limit: LIVE_LIMIT })
+  const load = ENCAR
+    ? () =>
+        encarApiProvider.fetchInventory({ limit: LIVE_LIMIT }).catch((err) => {
+          console.warn('[catalog] ENCAR API unavailable — falling back to Carapis:', err instanceof Error ? err.message : err);
+          return EMERGENCY_LIVE
+            ? withEmergencyQuota(() => carapisProvider.fetchInventory({ limit: LIVE_LIMIT }))
+            : [];
+        })
+    : () => withEmergencyQuota(() => carapisProvider.fetchInventory({ limit: LIVE_LIMIT }));
+  inflight = load()
     .then((pvs) => {
       // Keep only real, sellable listings (valid year + plausible price)...
       const listable = pvs
@@ -141,7 +168,7 @@ function refresh(): Promise<Vehicle[]> {
       const items = listable.filter(keep);
       if (items.length) {
         cache = { at: Date.now(), items };
-        writeDisk(items);
+        if (!ENCAR) writeDisk(items); // ENCAR data is never persisted
       }
       return cache?.items ?? items;
     })
@@ -160,6 +187,15 @@ function refresh(): Promise<Vehicle[]> {
 
 /** Load the catalogue: memory → disk → provider, always serving what we have. */
 async function loadAll(): Promise<Vehicle[]> {
+  if (ENCAR) {
+    // Fresh enough (≤ 10 min) → serve; otherwise refetch. The upstream call
+    // itself is answered from the shared Next.js data cache when another
+    // instance fetched it within the last 10 minutes.
+    if (cache && Math.floor(Date.now() / TTL_MS) === Math.floor(cache.at / TTL_MS)) return cache.items;
+    cache = null;
+    return refresh();
+  }
+
   // Warm the in-memory cache from disk on first use.
   if (!cache) cache = readDisk();
 
@@ -293,7 +329,15 @@ export async function bySlugLive(slug: string): Promise<Vehicle | null> {
   if (base) return enrichVehicleDetail(base);
 
   // Deep link to a vehicle outside the live window: fetch it by id directly.
-  if (id) {
+  // That is one upstream request per page view (crawlers hit these all day),
+  // so it shares the CATALOG_DETAIL_ENRICH quota switch.
+  if (id && ENCAR && process.env.CATALOG_DETAIL_ENRICH === 'true') {
+    // Not in the current listing window: look it up by id (cached ≤ 10 min,
+    // skipped when the daily allowance runs low). 404 = sold/removed → null.
+    const car = await fetchEncarCar(id).catch(() => null);
+    return car ? { ...toVehicle(car, 0), slug } : null;
+  }
+  if (id && process.env.CATALOG_DETAIL_ENRICH === 'true') {
     const detail = await fetchVehicleDetail(id);
     return detail ? { ...toVehicle(detail, 0), slug } : null;
   }

@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   // Bounded to the route's maxDuration so the request always returns; the full
   // one-shot catalogue load is `npm run db:sync`. Re-running continues safely.
   const result = await runSync(carapisProvider, { softDeadlineMs: 55_000 });
-  const status = result.status === 'SUCCESS' ? 200 : 500;
+  const status = result.status === 'FAILED' ? 500 : 200;
   return NextResponse.json(result, { status });
 }
 

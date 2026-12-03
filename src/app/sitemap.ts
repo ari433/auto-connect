@@ -3,7 +3,7 @@ import { site } from '@/lib/site';
 import { getAllVehicleSlugs } from '@/lib/catalog';
 import { safe } from '@/lib/db-safe';
 
-export const revalidate = 3600;
+export const revalidate = 300;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = site.url;

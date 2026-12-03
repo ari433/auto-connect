@@ -11,6 +11,8 @@ import {
   formatDuration,
 } from '../ui';
 import { SyncTrigger } from './sync-trigger';
+import { carapisUsedToday, CARAPIS_DAILY_LIMIT } from '@/lib/quota';
+import { ENCAR_API_CONFIG, encarApiKeyDaysLeft, encarApiQuotaState, isEncarApiEnabled } from '@/lib/providers/encar-api';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,6 +26,9 @@ export default async function AdminSyncPage() {
     [],
   );
 
+  const quotaUsed = await carapisUsedToday();
+  const encarQuota = encarApiQuotaState();
+  const encarDaysLeft = encarApiKeyDaysLeft();
   const lastSuccess = runs.find((r) => r.status === 'SUCCESS') ?? null;
   const totalRuns = runs.length;
   const failedRuns = runs.filter((r) => r.status === 'FAILED').length;
@@ -51,6 +56,26 @@ export default async function AdminSyncPage() {
         <Card>
           <CardHeader title="Gjendja" />
           <dl className="divide-y divide-surface-border text-sm">
+            <div className="flex items-center justify-between px-5 py-3">
+              <dt className="text-ink-muted">Kërkesa Carapis sot (UTC)</dt>
+              <dd className="font-semibold tabular-nums text-ink">
+                {formatNumber(quotaUsed)} / {formatNumber(CARAPIS_DAILY_LIMIT)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between px-5 py-3">
+              <dt className="text-ink-muted">ENCAR API</dt>
+              <dd className="font-semibold tabular-nums text-ink">
+                {isEncarApiEnabled() ? 'Aktiv (burimi kryesor)' : 'Joaktiv'}
+                {encarQuota.remaining !== null
+                  ? ` · ${formatNumber(encarQuota.remaining)} / ${formatNumber(ENCAR_API_CONFIG.dailyLimit)} të mbetura`
+                  : ''}
+                {ENCAR_API_CONFIG.apiKey ? (
+                  <span className={encarDaysLeft <= 30 ? 'ml-2 text-red-600' : 'ml-2 text-ink-faint'}>
+                    çelësi skadon për {encarDaysLeft} ditë
+                  </span>
+                ) : null}
+              </dd>
+            </div>
             <div className="flex items-center justify-between px-5 py-3">
               <dt className="text-ink-muted">Sinkronizime të fundit</dt>
               <dd className="font-semibold tabular-nums text-ink">

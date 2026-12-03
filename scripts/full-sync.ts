@@ -33,7 +33,7 @@ async function main() {
   console.log('─'.repeat(48));
 
   await prisma.$disconnect();
-  process.exit(result.status === 'SUCCESS' ? 0 : 1);
+  process.exit(result.status === 'FAILED' ? 1 : 0);
 }
 
 main().catch(async (error) => {

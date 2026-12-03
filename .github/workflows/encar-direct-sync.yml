@@ -1,31 +1,88 @@
-name: Encar direct sync
+name: Inventory sync (Carapis → Supabase)
+
+# Daily catalogue sync at 07:00 Europe/Pristina into Supabase PostgreSQL.
+# Source: Carapis (key-authenticated Encar feed; Free plan = 100 requests/day —
+# the sync spends at most CARAPIS_SYNC_MAX_REQUESTS). Visitors are served from
+# the database only; they never trigger Carapis calls.
+# GitHub cron is UTC-only, so two triggers cover CET/CEST and a gate keeps
+# exactly the one that lands at 07:00 local time.
+# Required repository secrets: DATABASE_URL, CARAPIS_API_KEY.
+# Optional: SUPABASE_POOLER_HOST (if DATABASE_URL uses db.<ref>.supabase.co),
+#           SYNC_ALERT_WEBHOOK (POST JSON on failure; GitHub also emails on failure).
 
 on:
   schedule:
-    - cron: '0 7 * * *'
+    - cron: '0 5 * * *'   # 07:00 CEST (summer)
+    - cron: '0 6 * * *'   # 07:00 CET  (winter)
   workflow_dispatch: {}
 
 concurrency:
-  group: encar-direct-sync
+  group: inventory-sync
   cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      CARAPIS_API_KEY: ${{ secrets.CARAPIS_API_KEY }}
+      SUPABASE_POOLER_HOST: ${{ secrets.SUPABASE_POOLER_HOST }}
+      CARAPIS_ALLOW_FALLBACK: 'false'
+      CARAPIS_SYNC_MAX_REQUESTS: '80'
+      CATALOG_MIN_YEAR: '2016'
+      CATALOG_STALE_HOURS: '50'
     steps:
+      - name: Run only at 07:00 Europe/Pristina
+        id: gate
+        run: |
+          hour=$(TZ=Europe/Belgrade date +%H)
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$hour" != "07" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "Local hour $hour — the other trigger handles today."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check required secrets
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          missing=0
+          [ -n "$DATABASE_URL" ] || { echo "::error::DATABASE_URL secret is not set"; missing=1; }
+          [ -n "$CARAPIS_API_KEY" ] || { echo "::error::CARAPIS_API_KEY secret is not set"; missing=1; }
+          exit $missing
+
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
 
       - uses: actions/setup-node@v4
+        if: steps.gate.outputs.run == 'true'
         with:
           node-version: '22'
+          cache: npm
 
-      - run: npm ci
+      - if: steps.gate.outputs.run == 'true'
+        run: npm ci
 
-      - run: npx prisma generate
+      - if: steps.gate.outputs.run == 'true'
+        run: npx prisma generate
 
-      - run: npx prisma migrate deploy
+      - name: Apply migrations (session pooler)
+        if: steps.gate.outputs.run == 'true'
+        run: npm run prisma:deploy
 
-      - run: npm run db:sync:direct
+      - name: Sync catalogue (one retry on transient failure)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          set -o pipefail
+          (npm run db:sync || (echo "retrying in 5 min…" && sleep 300 && npm run db:sync)) 2>&1 | tee sync.log
+          { echo '### Inventory sync'; echo '```'; tail -n 25 sync.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Alert on failure
+        if: failure() && steps.gate.outputs.run == 'true'
+        env:
+          SYNC_ALERT_WEBHOOK: ${{ secrets.SYNC_ALERT_WEBHOOK }}
+        run: |
+          [ -n "$SYNC_ALERT_WEBHOOK" ] || exit 0
+          curl -sS -X POST -H 'Content-Type: application/json' \
+            --data "{\"text\":\"Auto Connect inventory sync FAILED: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+            "$SYNC_ALERT_WEBHOOK" || true

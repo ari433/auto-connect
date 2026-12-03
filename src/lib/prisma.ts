@@ -22,6 +22,33 @@ function withConnectTimeout(url: string): string {
   return `${url}${separator}connect_timeout=5`;
 }
 
+/**
+ * Supabase's direct host (db.<ref>.supabase.co) resolves to IPv6 only, which
+ * Vercel functions cannot reach ("Can't reach database server"). When
+ * SUPABASE_POOLER_HOST is set (e.g. aws-0-eu-west-1.pooler.supabase.com), use
+ * the Supavisor transaction pooler instead — same credentials, IPv4, and the
+ * right mode for short-lived serverless connections. Mirrors scripts/db-url.mjs.
+ */
+function toSupabasePooler(raw: string): string {
+  const host = process.env.SUPABASE_POOLER_HOST?.trim();
+  if (!raw || !host || raw === PLACEHOLDER_URL) return raw;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return raw;
+  }
+  const m = /^db\.([a-z0-9]{20})\.supabase\.co$/i.exec(u.hostname);
+  if (!m) return raw;
+  if (!u.username.includes('.')) u.username = `${u.username}.${m[1]}`;
+  u.hostname = host;
+  u.port = '6543';
+  u.searchParams.set('pgbouncer', 'true');
+  if (!u.searchParams.has('connection_limit')) u.searchParams.set('connection_limit', '1');
+  if (!u.searchParams.has('sslmode')) u.searchParams.set('sslmode', 'require');
+  return u.toString();
+}
+
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
@@ -30,7 +57,7 @@ export const prisma =
     // that mode; if one is, it fails gracefully behind a safe() wrapper.
     datasources: {
       db: {
-        url: withConnectTimeout(process.env.DATABASE_URL || PLACEHOLDER_URL),
+        url: withConnectTimeout(toSupabasePooler(process.env.DATABASE_URL || PLACEHOLDER_URL)),
       },
     },
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
