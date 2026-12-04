@@ -1,0 +1,72 @@
+name: Auto Connect database connectivity
+on:
+  push:
+    branches: [diagnostics/auto-connect-db]
+permissions: {}
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read-only database check
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_POOLER_HOST: ${{ secrets.SUPABASE_POOLER_HOST }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re, shutil, subprocess
+          from urllib.parse import unquote, urlparse
+          def report(label, code=1):
+              print(label)
+              raise SystemExit(code)
+          ref = 'yjiykkbgeycuemakandc'
+          direct = f'db.{ref}.supabase.co'
+          raw = os.environ.get('DATABASE_URL')
+          if not raw:
+              report('DATABASE_URL is not configured for this GitHub repository.')
+          if not shutil.which('psql'):
+              report('The runner does not have the PostgreSQL client.')
+          try:
+              u = urlparse(raw)
+              host, port = u.hostname, u.port or 5432
+              username = unquote(u.username or '')
+              password = unquote(u.password or '')
+              dbname = unquote(u.path.lstrip('/')) or 'postgres'
+          except ValueError:
+              report('The configured database URL is not valid.')
+          if u.scheme not in ('postgresql', 'postgres') or not username or not password:
+              report('The configured database URL is not valid.')
+          pooler = os.environ.get('SUPABASE_POOLER_HOST', '').strip()
+          if host == direct and pooler:
+              if not re.fullmatch(r'[a-z0-9-]+\.pooler\.supabase\.com', pooler):
+                  report('The configured pooler hostname is not valid.')
+              host, port, username = pooler, 5432, f'{username}.{ref}'
+          is_pooler = host and re.fullmatch(r'[a-z0-9-]+\.pooler\.supabase\.com', host)
+          if host != direct and not (is_pooler and username.endswith('.'+ref)):
+              report('The configured database does not match the Auto Connect production project.')
+          env = {k:v for k,v in os.environ.items() if k not in ('DATABASE_URL','SUPABASE_POOLER_HOST')}
+          env.update(PGHOST=host, PGPORT=str(port), PGUSER=username, PGPASSWORD=password,
+                     PGDATABASE=dbname, PGCONNECT_TIMEOUT='7', PGSSLMODE='require',
+                     PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=7000')
+          def read(sql):
+              try:
+                  return subprocess.run(['psql','-X','-w','-tA','-v','ON_ERROR_STOP=1','-c',sql],
+                                        env=env,capture_output=True,text=True,timeout=12)
+              except subprocess.TimeoutExpired:
+                  report('Database connectivity check timed out.')
+          ping=read('SELECT 1;')
+          if ping.returncode:
+              report('The configured connection could not reach or authenticate to the database.')
+          status=read("""SELECT to_regclass('public."Vehicle"') IS NOT NULL,
+                                 to_regclass('public."ApiQuota"') IS NOT NULL;""")
+          if status.returncode or not re.fullmatch(r'[tf]\|[tf]',status.stdout.strip()):
+              report('Database connects, but schema verification failed.')
+          has_vehicles, has_quota = status.stdout.strip().split('|')
+          print(f"Database connection verified. Vehicle table: {has_vehicles == 't'}; quota table: {has_quota == 't'}.")
+          if has_vehicles == 't':
+              inventory=read("""SELECT EXISTS(SELECT 1 FROM "Vehicle" WHERE NOT hidden AND status IN ('AVAILABLE','RESERVED','IN_TRANSIT'));""")
+              if inventory.returncode or inventory.stdout.strip() not in ('t','f'):
+                  report('Database connects, but public inventory could not be verified.')
+              print('Public inventory present: '+str(inventory.stdout.strip()=='t'))
+          PY
