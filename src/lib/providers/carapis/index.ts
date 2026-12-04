@@ -564,8 +564,8 @@ export function mapToCar(raw: RawVehicle): Car {
     brand: readBrand(raw),
     model: readModel(raw),
     year: readYear(raw),
-    // priceKRW keeps the source figure (USD) for reference/sorting.
-    priceKRW: priceUsd,
+    // Preserve the legacy response field without disclosing the private quote.
+    priceKRW: 0,
     priceEUR: customerPriceFromUsd(priceUsd),
     mileageKm: readMileage(raw),
     fuel: albanianFuel(readFuel(raw)),
@@ -573,7 +573,6 @@ export function mapToCar(raw: RawVehicle): Car {
     color: albanianColor(readColor(raw)),
     images: extractImages(raw),
     addedAt: toIso(readAddedAt(raw)),
-    encarUrl: str(pick(raw, 'source_url', 'url', 'detail_url')) || undefined,
   };
 }
 
@@ -795,7 +794,7 @@ function providerVehicleToCar(v: ProviderVehicle): Car {
     brand: v.brand,
     model: v.model,
     year: v.year,
-    priceKRW: v.priceKrw,
+    priceKRW: 0,
     priceEUR: convertKrwToEur(v.priceKrw),
     mileageKm: v.mileageKm,
     fuel: albanianFuel(v.fuel),

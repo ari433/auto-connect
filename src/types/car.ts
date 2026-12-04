@@ -11,9 +11,9 @@ export interface Car {
   brand: string;
   model: string;
   year: number;
-  /** Original listing price in South Korean won. */
+  /** Legacy compatibility field. Set to zero on public responses. */
   priceKRW: number;
-  /** Converted price in EUR, using the configurable rate (env). */
+  /** Final public selling price in EUR. */
   priceEUR: number;
   mileageKm: number;
   /** Albanian label, e.g. "Benzinë", "Naftë (Dizel)". */

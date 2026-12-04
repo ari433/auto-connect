@@ -39,7 +39,7 @@ function parseQuery(req: NextRequest): CarQuery {
   };
 }
 
-const byPriceKrwDesc = (a: Car, b: Car) => b.priceKRW - a.priceKRW;
+const byPriceEurDesc = (a: Car, b: Car) => b.priceEUR - a.priceEUR;
 
 export async function GET(req: NextRequest) {
   const query = parseQuery(req);
@@ -48,12 +48,12 @@ export async function GET(req: NextRequest) {
     const cars =
       SOURCE === 'db' ? await fromDatabase(query) : await fromLive(query);
 
-    cars.sort(byPriceKrwDesc);
+    cars.sort(byPriceEurDesc);
 
     return NextResponse.json(cars, {
       headers: {
         // Serve from the edge/browser cache briefly to smooth traffic bursts.
-        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        'Cache-Control': 'no-store',
         'X-Inventory-Source': SOURCE,
       },
     });
