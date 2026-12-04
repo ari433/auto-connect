@@ -9,7 +9,7 @@ export const maxDuration = 60;
 
 /** Trigger a synchronization run. */
 export async function POST(req: NextRequest) {
-  if (!isAuthorizedRequest(req)) {
+  if (!(await isAuthorizedRequest(req))) {
     return NextResponse.json({ error: 'I paautorizuar' }, { status: 401 });
   }
   // Bounded to the route's maxDuration so the request always returns; the full
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
 
 /** Recent sync history. */
 export async function GET(req: NextRequest) {
-  if (!isAuthorizedRequest(req)) {
+  if (!(await isAuthorizedRequest(req))) {
     return NextResponse.json({ error: 'I paautorizuar' }, { status: 401 });
   }
   const runs = await prisma.syncRun.findMany({

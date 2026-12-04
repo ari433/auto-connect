@@ -1,3 +1,4 @@
+import { requireAdminPage } from '@/lib/auth';
 import Link from 'next/link';
 import type { LeadStatus } from '@prisma/client';
 import { safe } from '@/lib/db-safe';
@@ -27,6 +28,7 @@ export default async function AdminLeadsPage({
 }: {
   searchParams: Promise<{ status?: string }>;
 }) {
+  await requireAdminPage();
   const { status } = await searchParams;
   const active = isLeadStatus(status) ? status : undefined;
 

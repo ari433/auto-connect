@@ -1,3 +1,4 @@
+import { requireAdminPage } from '@/lib/auth';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
@@ -21,6 +22,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 export default async function AdminDashboardPage() {
+  await requireAdminPage();
   const [
     totalVehicles,
     availableVehicles,

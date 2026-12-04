@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import { Logo } from '@/components/ui/logo';
-import { adminTokenConfigured, isAuthorizedSession } from '@/lib/auth';
+import { isAuthorizedSession } from '@/lib/auth';
 import { AdminNav } from './admin-nav';
-import { AdminLogin } from './admin-login';
 
 export const metadata = {
   title: 'Paneli i administrimit',
@@ -11,7 +10,7 @@ export const metadata = {
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const authorized = await isAuthorizedSession();
-  const gated = adminTokenConfigured();
+  if (!authorized) return <div className="container-tight py-8">{children}</div>;
 
   return (
     <div className="container-tight py-8 lg:py-10">
@@ -26,13 +25,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
               <span className="text-[0.65rem] font-semibold uppercase tracking-eyebrow text-ink-faint">
                 Administrim
               </span>
-              <span
-                className={
-                  'inline-flex h-2 w-2 rounded-full ' +
-                  (gated ? 'bg-emerald-500' : 'bg-amber-400')
-                }
-                title={gated ? 'I mbrojtur me token' : 'Qasje e hapur (dev)'}
-              />
+              <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" title="I mbrojtur" />
             </div>
             <AdminNav />
           </div>
@@ -40,13 +33,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
         {/* Content */}
         <main className="min-w-0 flex-1">
-          {gated && !authorized ? (
-            <div className="pt-6 sm:pt-10">
-              <AdminLogin />
-            </div>
-          ) : (
-            children
-          )}
+          {children}
         </main>
       </div>
     </div>

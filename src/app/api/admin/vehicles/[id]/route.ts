@@ -16,7 +16,7 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  if (!isAuthorizedRequest(req)) {
+  if (!(await isAuthorizedRequest(req))) {
     return NextResponse.json({ error: 'I paautorizuar' }, { status: 401 });
   }
   try {

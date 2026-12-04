@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  if (!isAuthorizedRequest(req)) {
+  if (!(await isAuthorizedRequest(req))) {
     return NextResponse.json({ error: 'I paautorizuar' }, { status: 401 });
   }
   const statusParam = req.nextUrl.searchParams.get('status') as LeadStatus | null;

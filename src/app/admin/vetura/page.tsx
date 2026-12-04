@@ -1,3 +1,4 @@
+import { requireAdminPage } from '@/lib/auth';
 import Link from 'next/link';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -24,6 +25,7 @@ export default async function AdminVehiclesPage({
 }: {
   searchParams: Promise<{ q?: string; page?: string }>;
 }) {
+  await requireAdminPage();
   const { q, page } = await searchParams;
   const p = Math.max(1, parseInt(page ?? '1', 10) || 1);
   const where: Prisma.VehicleWhereInput = q

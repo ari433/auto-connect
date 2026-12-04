@@ -46,3 +46,18 @@ Vercel → Settings → Domains → shto `autoconnect-ks.com`. SSL/https vjen au
 
 ---
 **Backup live:** para/pas sync-ut, nëse DB është bosh ose e paarritshme, sajti shërben nga Carapis live — kurrë s'mbetet bosh.
+
+## Hyrja me Supabase per adminin
+
+1. Ne projektin e duhur te Supabase, aktivizo Email/Password dhe pergatit
+   llogarine e adminit te Authentication. Emaili duhet te jete i konfirmuar.
+   Mos aktivizo regjistrim publik per nje panel vetem per administratore.
+2. Vetem ne Preview, vendos `ADMIN_AUTH_MODE=supabase`,
+   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` dhe
+   `SUPABASE_ADMIN_EMAILS` (lista e emaileve te lejuara, e ndare me presje).
+   Per konfigurimin e Auth perdor celesin publishable, jo service role.
+3. Kontrollo hyrjen, daljen, refuzimin e nje perdoruesi te paautorizuar dhe
+   aksesin publik ne katalog para se ta aktivizosh ne Production.
+4. Per rikthim, hiq `ADMIN_AUTH_MODE` dhe redeploy me `ADMIN_TOKEN` ekzistues.
+   Pa token konfigurimi mbyllet; nuk hapet paneli. Cron-i vazhdon me
+   `CRON_SECRET` dhe nuk varet nga nje sesion admini.

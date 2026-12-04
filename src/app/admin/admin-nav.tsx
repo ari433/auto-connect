@@ -51,6 +51,11 @@ export function AdminNav() {
         <ArrowUpRight className="h-[1.05rem] w-[1.05rem] shrink-0 text-ink-faint group-hover:text-ink" />
         Shko te faqja
       </Link>
+      <form method="post" action="/api/admin/logout">
+        <button className="w-full rounded-xl px-3 py-2.5 text-left text-sm font-medium text-ink-muted hover:bg-ink/[0.04]">
+          Dil nga paneli
+        </button>
+      </form>
     </nav>
   );
 }

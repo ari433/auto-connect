@@ -1,3 +1,4 @@
+import { requireAdminPage } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { safe } from '@/lib/db-safe';
 import { formatNumber } from '@/lib/utils';
@@ -17,6 +18,7 @@ import { ENCAR_API_CONFIG, encarApiKeyDaysLeft, encarApiQuotaState, isEncarApiEn
 export const dynamic = 'force-dynamic';
 
 export default async function AdminSyncPage() {
+  await requireAdminPage();
   const runs = await safe(
     () =>
       prisma.syncRun.findMany({

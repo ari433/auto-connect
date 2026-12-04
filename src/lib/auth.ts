@@ -1,38 +1,48 @@
+import { timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import type { NextRequest } from 'next/server';
-
-/**
- * Lightweight admin gate.
- *
- * The admin area is protected by a shared token. In production set ADMIN_TOKEN;
- * the operator signs in once (cookie `ac_admin`) and every mutating admin API
- * verifies it. When ADMIN_TOKEN is unset (local dev) access is open so the
- * dashboard is immediately explorable.
- */
+import { isConfirmedAdmin, supabaseAdminAuthEnabled } from '@/lib/supabase/config';
+import { getSupabaseAdminClient } from '@/lib/supabase/server';
 
 export const ADMIN_COOKIE = 'ac_admin';
 
-export function adminTokenConfigured(): boolean {
-  return process.env.NODE_ENV === 'production' || Boolean(process.env.ADMIN_TOKEN);
-}
-
-/** Check a raw token against the configured admin token. */
 export function isValidAdminToken(token: string | undefined | null): boolean {
-  if (!adminTokenConfigured()) return true;
-  return Boolean(token) && token === process.env.ADMIN_TOKEN;
+  const expected = process.env.ADMIN_TOKEN;
+  if (supabaseAdminAuthEnabled() || !expected || !token) return false;
+  const a = Buffer.from(token);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Guard for API route handlers (header or cookie). */
-export function isAuthorizedRequest(req: NextRequest): boolean {
-  if (!adminTokenConfigured()) return true;
-  const header = req.headers.get('x-admin-token');
-  const cookie = req.cookies.get(ADMIN_COOKIE)?.value;
-  return isValidAdminToken(header) || isValidAdminToken(cookie);
+export function isSameOriginMutation(req: NextRequest): boolean {
+  if (req.headers.get('sec-fetch-site') === 'cross-site') return false;
+  const origin = req.headers.get('origin');
+  return !origin || origin === req.nextUrl.origin;
 }
 
-/** Guard for server components (async cookies API). */
+async function verifySupabaseAdmin(): Promise<boolean> {
+  try {
+    const auth = await getSupabaseAdminClient();
+    if (!auth) return false;
+    const { data, error } = await auth.client.auth.getUser();
+    return !error && isConfirmedAdmin(data.user, auth.emails);
+  } catch {
+    return false;
+  }
+}
+
+export async function isAuthorizedRequest(req: NextRequest): Promise<boolean> {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !isSameOriginMutation(req)) return false;
+  if (supabaseAdminAuthEnabled()) return verifySupabaseAdmin();
+  return isValidAdminToken(req.headers.get('x-admin-token')) || isValidAdminToken(req.cookies.get(ADMIN_COOKIE)?.value);
+}
+
 export async function isAuthorizedSession(): Promise<boolean> {
-  if (!adminTokenConfigured()) return true;
-  const store = await cookies();
-  return isValidAdminToken(store.get(ADMIN_COOKIE)?.value);
+  if (supabaseAdminAuthEnabled()) return verifySupabaseAdmin();
+  return isValidAdminToken((await cookies()).get(ADMIN_COOKIE)?.value);
+}
+
+export async function requireAdminPage() {
+  if (!(await isAuthorizedSession())) redirect('/admin/login');
 }

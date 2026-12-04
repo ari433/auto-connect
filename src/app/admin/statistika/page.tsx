@@ -1,3 +1,4 @@
+import { requireAdminPage } from '@/lib/auth';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { safe } from '@/lib/db-safe';
@@ -23,6 +24,7 @@ const EMPTY_SUMMARY: AnalyticsSummary = {
 const dayFormatter = new Intl.DateTimeFormat('sq-AL', { day: 'numeric', month: 'short' });
 
 export default async function StatistikaPage() {
+  await requireAdminPage();
   const [summary, series, topVehicles, topPaths] = await Promise.all([
     safe(() => getAnalyticsSummary(), EMPTY_SUMMARY),
     safe(() => getDailySeries(14), []),
