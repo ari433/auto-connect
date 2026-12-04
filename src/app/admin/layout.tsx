@@ -40,7 +40,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
         {/* Content */}
         <main className="min-w-0 flex-1">
-          {gated && !authorized ? (
+          {!authorized ? (
             <div className="pt-6 sm:pt-10">
               <AdminLogin />
             </div>

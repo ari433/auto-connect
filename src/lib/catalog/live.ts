@@ -12,6 +12,8 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { unstable_cache } from 'next/cache';
 import { CatalogUnavailableError } from './unavailable';
+import { readOverrides } from './overrides';
+import type { Car, CarQuery } from '@/types/car';
 import { carapisProvider, fetchVehicleDetail } from '@/lib/providers/carapis';
 import { computePrice, getPricingConfig } from '@/lib/pricing/engine';
 import { buildVehicleSlug, idFromSlug } from '@/lib/vehicles/slug';
@@ -93,9 +95,10 @@ function toVehicle(pv: ProviderVehicle, index: number): Vehicle {
   };
 }
 
-type Snapshot = { at: number; items: Vehicle[] };
+type Quote = { krw: number | null; usd: number | null };
+type Snapshot = { at: number; items: Vehicle[]; quotes: Record<string, Quote> };
 let cache: Snapshot | null = null;
-let inflight: Promise<Vehicle[]> | null = null;
+let inflight: Promise<Snapshot> | null = null;
 
 // One catalogue snapshot shared by the storefront, filters and detail routes.
 // /tmp was isolated per serverless instance: a cold function seeing a 429
@@ -109,9 +112,13 @@ const readShared = unstable_cache(
     // A failed or empty refresh must never overwrite the last valid inventory.
     if (items.length === 0) throw new CatalogUnavailableError();
     // Stay well under the shared cache value limit for photo-heavy inventories.
-    return { at, data: gzipSync(JSON.stringify(items)).toString('base64') };
+    const quotes = Object.fromEntries(pvs.map((pv) => [pv.ref, {
+      krw: pv.priceKrw > 0 ? pv.priceKrw : null,
+      usd: pv.sourcePriceUsd ?? null,
+    }]));
+    return { at, data: gzipSync(JSON.stringify({ items, quotes })).toString('base64') };
   },
-  ['auto-connect', 'carapis-catalogue-v1'],
+  ['auto-connect', 'carapis-catalogue-v2'],
   { revalidate: REVALIDATE_SECONDS },
 );
 
@@ -119,23 +126,60 @@ function usable(s: Snapshot | null): s is Snapshot {
   return s !== null && Date.now() - s.at < MAX_AGE_MS;
 }
 
-async function loadAll(): Promise<Vehicle[]> {
-  if (cache && Date.now() - cache.at < REVALIDATE_SECONDS * 1000) return cache.items;
+async function loadSnapshot(): Promise<Snapshot> {
+  if (cache && Date.now() - cache.at < REVALIDATE_SECONDS * 1000) return cache;
   if (inflight) return inflight;
   inflight = readShared(process.env.CARAPIS_SOURCE_CODE ?? 'encar', LIVE_LIMIT)
     .then(({ at, data }) => {
-      const snapshot: Snapshot = { at, items: JSON.parse(gunzipSync(Buffer.from(data, 'base64')).toString()) };
+      const snapshot: Snapshot = { ...JSON.parse(gunzipSync(Buffer.from(data, 'base64')).toString()), at };
       if (usable(snapshot)) cache = snapshot;
-      if (usable(cache)) return cache.items;
+      if (usable(cache)) return cache;
       throw new CatalogUnavailableError();
     })
     .catch(() => {
-      if (usable(cache)) return cache.items;
+      if (usable(cache)) return cache;
       throw new CatalogUnavailableError();
     })
     .finally(() => { inflight = null; });
   return inflight;
 }
+
+async function loadAll(): Promise<Vehicle[]> {
+  const { items } = await loadSnapshot();
+  const overrides = await readOverrides(items.map((v) => v.id));
+  return items.map((v) => overrides.has(v.id) ? { ...v, price: overrides.get(v.id)! } : v);
+}
+
+/** Used by the authenticated panel only; never use this for a public response. */
+export async function liveAdminVehicles() {
+  const snapshot = await loadSnapshot();
+  const overrides = await readOverrides(snapshot.items.map((v) => v.id));
+  return snapshot.items.map((v) => ({
+    id: v.id, slug: v.slug, brand: v.brand, model: v.model, variant: v.variant,
+    year: v.year, mileageKm: v.mileageKm, images: v.images, price: v.price,
+    priceOverride: overrides.get(v.id) ?? null, featured: v.featured, hidden: false,
+    landedCostEur: null, sourcePriceKrw: snapshot.quotes[v.id]?.krw ?? null,
+    sourcePriceUsd: snapshot.quotes[v.id]?.usd ?? null, liveOnly: true as const,
+  }));
+}
+
+export async function legacyLive(query: CarQuery): Promise<Car[]> {
+  const all = await loadAll();
+  const matches = (value: string, input?: string) => !input || value.toLowerCase() === input.toLowerCase();
+  return all.filter((v) =>
+    matches(v.brand, query.brand) && matches(v.model, query.model) &&
+    (query.yearMin == null || v.year >= query.yearMin) && (query.yearMax == null || v.year <= query.yearMax) &&
+    (query.priceMin == null || v.price >= query.priceMin) && (query.priceMax == null || v.price <= query.priceMax)
+  ).sort((a, b) => b.price - a.price)
+    .slice(query.offset ?? 0, (query.offset ?? 0) + (query.limit ?? 40))
+    .map((v) => ({
+      id: v.id, brand: v.brand, model: v.model, year: v.year, priceKRW: 0, priceEUR: v.price,
+      mileageKm: v.mileageKm, fuel: fuelTypeLabel(v.fuel), transmission: transmissionLabels[v.transmission],
+      color: v.exteriorColor, images: v.images.map((img) => img.url), addedAt: v.createdAt,
+    }));
+}
+
+function fuelTypeLabel(fuel: Vehicle['fuel']): string { return fuelLabels[fuel]; }
 
 /* ── In-memory query helpers ─────────────────────────────────────────────── */
 
@@ -259,7 +303,10 @@ export async function bySlugLive(slug: string): Promise<Vehicle | null> {
   // Deep link to a vehicle outside the live window: fetch it by id directly.
   if (id) {
     const detail = await fetchVehicleDetail(id);
-    return detail ? { ...toVehicle(detail, 0), slug } : null;
+    if (!detail) return null;
+    const overrides = await readOverrides([id]);
+    const vehicle = toVehicle(detail, 0);
+    return { ...vehicle, price: overrides.get(id) ?? vehicle.price, slug };
   }
   return null;
 }
@@ -267,7 +314,7 @@ export async function bySlugLive(slug: string): Promise<Vehicle | null> {
 export async function relatedLive(vehicle: Vehicle, limit = 3): Promise<Vehicle[]> {
   // Use only the already-loaded listing so the detail page never blocks on a
   // fresh full fetch. If the cache is cold, simply show none.
-  const all = usable(cache) ? cache.items : [];
+  const all = usable(cache) ? await loadAll() : [];
   const related = all.filter(
     (v) => v.id !== vehicle.id && (v.bodyType === vehicle.bodyType || v.brand === vehicle.brand),
   );

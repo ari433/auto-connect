@@ -111,6 +111,13 @@ export default async function VehiclePage({
     { label: 'Transmisioni', value: transmissionLabels[vehicle.transmission] },
     { label: 'Fuqia', value: vehicle.horsepower ? `${vehicle.horsepower} kf` : '—' },
     { label: 'Transmetimi', value: driveLabels[vehicle.drive] },
+    ...(vehicle.engineCc ? [{ label: 'Motori', value: `${vehicle.engineCc} cm³` }] : []),
+    ...(vehicle.seats ? [{ label: 'Ulëse', value: String(vehicle.seats) }] : []),
+    ...(vehicle.doors ? [{ label: 'Dyer', value: String(vehicle.doors) }] : []),
+    ...(vehicle.interiorColor ? [{ label: 'Interieri', value: vehicle.interiorColor }] : []),
+    ...(vehicle.generation ? [{ label: 'Gjenerata', value: vehicle.generation }] : []),
+    ...(vehicle.ownerCount != null ? [{ label: 'Pronarë të regjistruar', value: String(vehicle.ownerCount) }] : []),
+
   ];
 
   return (

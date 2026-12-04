@@ -20,7 +20,7 @@ const TTL_MS = Number(process.env.CATALOG_LIVE_TTL_MS ?? 1_800_000);
 // of each vehicle pays this — and a genuine timeout still serves base data.
 const TIMEOUT_MS = Number(process.env.CATALOG_DETAIL_TIMEOUT_MS ?? 8000);
 
-const cache = new Map<string, { at: number; vehicle: Vehicle }>();
+const cache = new Map<string, { at: number; detail: NonNullable<Awaited<ReturnType<typeof fetchVehicleDetail>>> }>();
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -48,10 +48,11 @@ export async function enrichVehicleDetail(base: Vehicle): Promise<Vehicle> {
   if (!ref) return base;
 
   const cached = cache.get(ref);
-  if (cached && Date.now() - cached.at < TTL_MS) return cached.vehicle;
-
-  const detail = await withTimeout(fetchVehicleDetail(ref), TIMEOUT_MS);
+  const detail = cached && Date.now() - cached.at < TTL_MS
+    ? cached.detail
+    : await withTimeout(fetchVehicleDetail(ref), TIMEOUT_MS);
   if (!detail) return base;
+  if (cached?.detail !== detail) cache.set(ref, { at: Date.now(), detail });
 
   const images: VehicleImage[] = detail.imageUrls.length
     ? detail.imageUrls.map((url, i) => ({
@@ -86,6 +87,5 @@ export async function enrichVehicleDetail(base: Vehicle): Promise<Vehicle> {
     images,
   };
 
-  cache.set(ref, { at: Date.now(), vehicle: merged });
   return merged;
 }
