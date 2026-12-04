@@ -115,7 +115,6 @@ export function getVehicleBySlug(slug: string): Promise<Vehicle | null> {
       const vehicle = await db.getVehicleBySlug(slug);
       // Enrich database (listing-level) records with full provider detail.
       if (vehicle) return enrichVehicleDetail(vehicle);
-      if (vehicle === null) return null; // Explicitly hidden or sold; do not revive via the live feed.
       // Not in the database — try the live provider directly (e.g. deep link).
       return live.bySlugLive(slug);
     },

@@ -11,16 +11,12 @@ export function VehicleEditor({
   priceOverride,
   featured,
   hidden,
-  liveOnly = false,
-  disabled = false,
 }: {
   id: string;
   sourcePrice: number;
   priceOverride: number | null;
   featured: boolean;
   hidden: boolean;
-  liveOnly?: boolean;
-  disabled?: boolean;
 }) {
   const router = useRouter();
   const [price, setPrice] = useState(String(priceOverride ?? sourcePrice));
@@ -33,7 +29,7 @@ export function VehicleEditor({
   async function patch(body: Record<string, unknown>): Promise<boolean> {
     setErr(false);
     try {
-      const res = await fetch(`/api/admin/vehicles/${encodeURIComponent(id)}${liveOnly ? "?source=live" : ""}`, {
+      const res = await fetch(`/api/admin/vehicles/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -47,8 +43,8 @@ export function VehicleEditor({
   }
 
   async function savePrice() {
-    const n = /^\d+$/.test(price.trim()) ? Number(price) : NaN;
-    if (!Number.isSafeInteger(n) || n <= 0 || n > 100_000_000) {
+    const n = parseInt(price.replace(/[^\d]/g, ''), 10);
+    if (!n || n <= 0) {
       setErr(true);
       return;
     }
@@ -82,7 +78,6 @@ export function VehicleEditor({
       <div className="inline-flex items-center rounded-lg border border-surface-border bg-white">
         <span className="pl-2 text-sm text-ink-faint">€</span>
         <input
-          disabled={pending || disabled}
           value={price}
           onChange={(e) => setPrice(e.target.value)}
           inputMode="numeric"
@@ -93,7 +88,7 @@ export function VehicleEditor({
       <button
         type="button"
         onClick={savePrice}
-        disabled={pending || disabled}
+        disabled={pending}
         className="h-8 rounded-lg bg-ink px-3 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
       >
         Ruaj
@@ -108,7 +103,6 @@ export function VehicleEditor({
           Rikthe
         </button>
       ) : null}
-      {!liveOnly ? <>
       <button
         type="button"
         onClick={() => toggle('featured', !fav)}
@@ -129,7 +123,6 @@ export function VehicleEditor({
       >
         {hid ? 'E fshehur' : 'Fshih'}
       </button>
-      </> : null}
       {saved ? <span className="text-xs text-emerald-600">✓ U ruajt</span> : null}
       {err ? <span className="text-xs text-brand">Gabim</span> : null}
     </div>

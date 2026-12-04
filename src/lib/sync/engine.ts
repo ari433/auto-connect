@@ -79,7 +79,6 @@ function toVehicleData(v: ProviderVehicle): Prisma.VehicleUncheckedCreateInput {
     images: images as unknown as Prisma.InputJsonValue,
     description,
     sourcePriceKrw: v.priceKrw || null,
-    sourcePriceUsd: v.sourcePriceUsd || null,
     landedCostEur: v.priceEur ? null : breakdown.landedCostEur,
     price,
     marginEur: v.priceEur ? 0 : breakdown.marginEur,
@@ -101,12 +100,10 @@ async function upsertBatch(batch: ProviderVehicle[]): Promise<void> {
   if (!batch.length) return;
   await prisma.$transaction(
     async (tx) => {
-      const manual = await tx.catalogPriceOverride.findMany({ where: { sourceRef: { in: batch.map((v) => v.ref) } } });
-      const prices = new Map(manual.map((row) => [row.sourceRef, row.price]));
       for (const v of batch) {
         const data = toVehicleData(v);
         const { slug: _slug, featured: _featured, ...update } = data;
-        await tx.vehicle.upsert({ where: { sourceRef: v.ref }, create: { ...data, priceOverride: prices.get(v.ref) }, update });
+        await tx.vehicle.upsert({ where: { sourceRef: v.ref }, create: data, update });
       }
     },
     { timeout: UPSERT_TX_TIMEOUT_MS },

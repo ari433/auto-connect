@@ -47,8 +47,6 @@ export interface ProviderVehicle {
   inspectionPassed?: boolean;
   /** Listing price in the source currency (South Korean won), when known. */
   priceKrw: number;
-  /** Original USD quote when supplied by a catalogue feed. Private. */
-  sourcePriceUsd?: number;
   /**
    * Final customer-facing price in EUR, when the provider already gives a
    * usable amount (e.g. a USD listing converted at the configured rate). When

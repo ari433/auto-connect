@@ -1,12 +1,10 @@
-import { legacyLive } from '@/lib/catalog/live';
-import { CatalogUnavailableError } from '@/lib/catalog/unavailable';
 import { NextResponse, type NextRequest } from 'next/server';
-import { CarapisError, carapisStatus } from '@/lib/providers/carapis';
+import { fetchCars, CarapisError, carapisStatus } from '@/lib/providers/carapis';
 import { vehicleToCar } from '@/lib/inventory/from-db';
 import { prisma } from '@/lib/prisma';
 import type { Car, CarQuery } from '@/types/car';
 
-export const revalidate = 0;
+export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/inventory
@@ -27,9 +25,7 @@ function parseQuery(req: NextRequest): CarQuery {
   const p = req.nextUrl.searchParams;
   const numeric = (key: string) => {
     const v = p.get(key);
-    if (v == null || v.trim() === '') return undefined;
-    const n = Number(v);
-    return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+    return v != null && v !== '' ? Number(v) : undefined;
   };
   return {
     brand: p.get('brand') ?? undefined,
@@ -38,8 +34,8 @@ function parseQuery(req: NextRequest): CarQuery {
     yearMax: numeric('year_max'),
     priceMin: numeric('price_min'),
     priceMax: numeric('price_max'),
-    limit: Math.min(200, Math.max(1, numeric('limit') ?? 40)),
-    offset: Math.min(100_000, numeric('offset') ?? 0),
+    limit: numeric('limit'),
+    offset: numeric('offset'),
   };
 }
 
@@ -62,9 +58,6 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (err) {
-    if (err instanceof CatalogUnavailableError) {
-      return NextResponse.json({ error: err.message, code: 'CATALOG_UNAVAILABLE' }, { status: 503 });
-    }
     if (err instanceof CarapisError) {
       // Do not leak internal detail on auth failures.
       const message =
@@ -92,24 +85,21 @@ export async function GET(req: NextRequest) {
 }
 
 async function fromLive(query: CarQuery): Promise<Car[]> {
-  return legacyLive(query);
+  const { cars } = await fetchCars(query);
+  return cars;
 }
 
 async function fromDatabase(query: CarQuery): Promise<Car[]> {
   const rows = await prisma.vehicle.findMany({
     where: {
       status: { in: ['AVAILABLE', 'RESERVED', 'IN_TRANSIT'] },
-      hidden: false,
-      ...(query.priceMin != null || query.priceMax != null ? {effectivePrice: {gte: query.priceMin, lte: query.priceMax}} : {}),
-      ...(query.yearMin != null || query.yearMax != null ? {year: {gte: query.yearMin, lte: query.yearMax}} : {}),
       ...(query.brand ? { brand: { equals: query.brand, mode: 'insensitive' } } : {}),
       ...(query.model ? { model: { equals: query.model, mode: 'insensitive' } } : {}),
       ...(query.yearMin != null || query.yearMax != null
         ? { year: { ...(query.yearMin != null ? { gte: query.yearMin } : {}), ...(query.yearMax != null ? { lte: query.yearMax } : {}) } }
         : {}),
     },
-    orderBy: [{ effectivePrice: 'desc' }, { id: 'asc' }],
-    take: query.limit ?? 40,
+    take: query.limit ?? 200,
     skip: query.offset ?? 0,
   });
   return rows.map(vehicleToCar);
