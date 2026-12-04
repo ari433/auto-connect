@@ -513,7 +513,8 @@ const readBrand = (raw: RawVehicle) => normalizeBrand(pick(raw, 'brand_name', 'b
 const readModel = (raw: RawVehicle) => str(pick(raw, 'model_name', 'model'));
 const readYear = (raw: RawVehicle) => int(pick(raw, 'year', 'model_year'));
 const readMileage = (raw: RawVehicle) => int(pick(raw, 'mileage', 'mileage_km', 'odometer', 'km'));
-const readPriceUsd = (raw: RawVehicle) => int(pick(raw, 'price_usd', 'price', 'price_krw'));
+const readPriceKrw = (raw: RawVehicle) => int(pick(raw, 'price_krw', 'priceKRW'));
+const readPriceUsd = (raw: RawVehicle) => int(pick(raw, 'price_usd') ?? (readPriceKrw(raw) > 0 ? null : pick(raw, 'price')));
 const readFuel = (raw: RawVehicle) => pick(raw, 'fuel_type', 'fuel');
 const readTransmission = (raw: RawVehicle) => pick(raw, 'transmission', 'gearbox');
 const readBody = (raw: RawVehicle) => pick(raw, 'body_type', 'body', 'car_type');
@@ -564,9 +565,8 @@ export function mapToCar(raw: RawVehicle): Car {
     brand: readBrand(raw),
     model: readModel(raw),
     year: readYear(raw),
-    // Preserve the legacy response field without disclosing the private quote.
-    priceKRW: 0,
-    priceEUR: customerPriceFromUsd(priceUsd),
+    priceKRW: 0, // Commercial source prices are private.
+    priceEUR: priceUsd > 0 ? customerPriceFromUsd(priceUsd) : convertKrwToEur(readPriceKrw(raw)),
     mileageKm: readMileage(raw),
     fuel: albanianFuel(readFuel(raw)),
     transmission: albanianTransmission(readTransmission(raw)),
@@ -612,10 +612,11 @@ export function mapToProviderVehicle(raw: RawVehicle): ProviderVehicle {
     hasAccident: typeof pick(raw, 'has_accident') === 'boolean' ? (pick(raw, 'has_accident') as boolean) : undefined,
     inspectionPassed:
       typeof pick(raw, 'inspection_passed') === 'boolean' ? (pick(raw, 'inspection_passed') as boolean) : undefined,
-    priceKrw: 0,
+    priceKrw: readPriceKrw(raw),
+    sourcePriceUsd: priceUsd > 0 ? priceUsd : undefined,
     // Source prices are USD → convert and apply the marketplace markup; the
     // landed-cost pricing engine is bypassed.
-    priceEur: customerPriceFromUsd(priceUsd),
+    priceEur: priceUsd > 0 ? customerPriceFromUsd(priceUsd) : convertKrwToEur(readPriceKrw(raw)),
     imageUrls: extractImages(raw),
     equipment: Array.isArray(options) ? options.map((o) => str(o)).filter(Boolean) : [],
     conditionNotes: cleanDescription(str(pick(raw, 'description', 'condition'))) || undefined,

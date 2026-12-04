@@ -42,7 +42,7 @@ function buildWhere(query: VehicleQuery): Prisma.VehicleWhereInput {
   if (query.featured) where.featured = true;
 
   if (query.minPrice != null || query.maxPrice != null) {
-    where.price = {
+    where.effectivePrice = {
       ...(query.minPrice != null ? { gte: query.minPrice } : {}),
       ...(query.maxPrice != null ? { lte: query.maxPrice } : {}),
     };
@@ -84,9 +84,9 @@ function buildWhere(query: VehicleQuery): Prisma.VehicleWhereInput {
 function buildOrderBy(sort: VehicleQuery['sort']): Prisma.VehicleOrderByWithRelationInput[] {
   switch (sort) {
     case 'price_asc':
-      return [{ price: 'asc' }];
+      return [{ effectivePrice: 'asc' }, { id: 'asc' }];
     case 'price_desc':
-      return [{ price: 'desc' }];
+      return [{ effectivePrice: 'desc' }, { id: 'asc' }];
     case 'mileage_asc':
       return [{ mileageKm: 'asc' }];
     case 'year_desc':
@@ -136,8 +136,8 @@ export async function getFacets(): Promise<Facets> {
     prisma.vehicle.groupBy({ by: ['exteriorColor'], where, _count: true }),
     prisma.vehicle.aggregate({
       where,
-      _min: { price: true, year: true },
-      _max: { price: true, year: true },
+      _min: { effectivePrice: true, year: true },
+      _max: { effectivePrice: true, year: true },
     }),
   ]);
 
@@ -165,8 +165,8 @@ export async function getFacets(): Promise<Facets> {
       .map((c) => ({ value: c.exteriorColor, label: c.exteriorColor, count: c._count }))
       .sort((a, b) => a.label.localeCompare(b.label)),
     priceRange: {
-      min: agg._min.price ?? 0,
-      max: agg._max.price ?? 0,
+      min: agg._min.effectivePrice ?? 0,
+      max: agg._max.effectivePrice ?? 0,
     },
     yearRange: {
       min: agg._min.year ?? 2015,
@@ -176,9 +176,10 @@ export async function getFacets(): Promise<Facets> {
 }
 
 /** Fetch a single vehicle for the detail page. */
-export async function getVehicleBySlug(slug: string): Promise<Vehicle | null> {
+export async function getVehicleBySlug(slug: string): Promise<Vehicle | null | undefined> {
   const row = await prisma.vehicle.findUnique({ where: { slug } });
-  if (!row || row.hidden) return null;
+  if (!row) return undefined;
+  if (row.hidden || row.status === 'SOLD') return null;
   return toPublicVehicle(row);
 }
 
