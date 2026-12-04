@@ -66,6 +66,7 @@ const CONFIG = {
   /** Upper bound pulled during a live (in-memory) fetch. */
   maxVehicles: Number(process.env.CARAPIS_MAX_VEHICLES ?? 600),
   pageSize: Number(process.env.CARAPIS_PAGE_SIZE ?? 40),
+  livePageSize: Number(process.env.CARAPIS_PAGE_SIZE ?? 200),
   /**
    * Full-sync paging. The catalog endpoint caps page_size at 200, so a large
    * page keeps the request count (and quota use) low: ~600 requests for the
@@ -186,8 +187,8 @@ function parseEnvelope(body: RawEnvelope): {
   const total = body.count ?? body.data?.total ?? vehicles.length;
   const hasNext =
     body.has_next ??
-    Boolean(body.next) ??
-    (body.page != null && body.pages != null ? body.page < body.pages : false);
+    (body.next !== undefined ? Boolean(body.next) :
+      body.page != null && body.pages != null ? body.page < body.pages : false);
   return { vehicles, total, hasNext };
 }
 
@@ -665,7 +666,7 @@ function shouldFallback(err: unknown): boolean {
   // key, any refusal to serve (blocked host, 401/403, upstream 5xx) drops to the
   // bundled snapshot so local development is never blocked. Genuine rate limits
   // still propagate so the 429 handling stays observable.
-  if (!CONFIG.allowOfflineFallback || CONFIG.apiKey) return false;
+  if (!CONFIG.allowOfflineFallback || CONFIG.apiKey || process.env.VERCEL_ENV === 'production') return false;
   if (!(err instanceof CarapisError)) return false;
   return err.code !== 'RATE_LIMIT_EXCEEDED';
 }
@@ -748,7 +749,7 @@ async function* streamProviderPages(
 /** Pull up to `cap` vehicles into memory (used by the live catalogue). */
 async function pullPages(cap: number, sourceCode: string): Promise<ProviderVehicle[]> {
   const collected: ProviderVehicle[] = [];
-  for await (const batch of streamProviderPages(cap, sourceCode, CONFIG.pageSize)) {
+  for await (const batch of streamProviderPages(cap, sourceCode, Math.min(cap, CONFIG.livePageSize))) {
     collected.push(...batch);
   }
   return collected;

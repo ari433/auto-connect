@@ -26,7 +26,7 @@ import { VehicleGrid } from '@/components/vehicle/vehicle-grid';
 import { VehicleJsonLd, BreadcrumbJsonLd } from '@/components/seo/json-ld';
 import { whatsappUrl } from '@/lib/whatsapp';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export async function generateMetadata({
   params,

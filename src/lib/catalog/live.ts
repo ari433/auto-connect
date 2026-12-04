@@ -9,9 +9,9 @@
  * The exact same code path is exercised in offline dev (it serves the bundled
  * snapshot), so it is not untested when deployed with a real key.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { unstable_cache } from 'next/cache';
+import { CatalogUnavailableError } from './unavailable';
 import { carapisProvider, fetchVehicleDetail } from '@/lib/providers/carapis';
 import { computePrice, getPricingConfig } from '@/lib/pricing/engine';
 import { buildVehicleSlug, idFromSlug } from '@/lib/vehicles/slug';
@@ -33,7 +33,10 @@ import type {
 } from '@/types/vehicle';
 import type { VehicleQuery } from '@/lib/search/query';
 
-const TTL_MS = Number(process.env.CATALOG_LIVE_TTL_MS ?? 1_800_000);
+const configuredTtl = Number(process.env.CATALOG_LIVE_TTL_MS ?? 1_800_000);
+const TTL_MS = Number.isFinite(configuredTtl) && configuredTtl > 0 ? configuredTtl : 1_800_000;
+const REVALIDATE_SECONDS = Math.max(1, Math.ceil(TTL_MS / 1000));
+const MAX_AGE_MS = 2 * REVALIDATE_SECONDS * 1000;
 const LIVE_LIMIT = Number(process.env.CATALOG_LIVE_LIMIT ?? 40);
 // Fixed epoch so per-item timestamps are stable across renders (order-based).
 const EPOCH = Date.UTC(2026, 0, 1);
@@ -90,87 +93,48 @@ function toVehicle(pv: ProviderVehicle, index: number): Vehicle {
   };
 }
 
-let cache: { at: number; items: Vehicle[] } | null = null;
+type Snapshot = { at: number; items: Vehicle[] };
+let cache: Snapshot | null = null;
 let inflight: Promise<Vehicle[]> | null = null;
 
-// Persist the catalogue to disk so it survives server restarts and rate limits:
-// after a single successful load, the storefront is never empty again.
-//
-// IMPORTANT: on Vercel (and AWS Lambda generally) the deployment bundle — i.e.
-// `process.cwd()` — is READ-ONLY; only `/tmp` is writable. Writing under
-// `process.cwd()/.cache` silently failed on every request in production (the
-// write is wrapped in a best-effort try/catch), so the disk cache never
-// actually persisted there — every cold-started function instance had no
-// memory cache AND no disk cache, so a Carapis rate limit meant an empty
-// storefront instead of the last-good data. `/tmp` works the same in local
-// dev and is the only option that works on serverless.
-const CACHE_DIR = join(tmpdir(), 'auto-connect-cache');
-const CACHE_FILE = join(CACHE_DIR, 'live-inventory.json');
+// One catalogue snapshot shared by the storefront, filters and detail routes.
+// /tmp was isolated per serverless instance: a cold function seeing a 429
+// could otherwise report zero inventory while a warm function showed cars.
+const readShared = unstable_cache(
+  async (_source: string, limit: number) => {
+    const at = Date.now();
+    const pvs = await carapisProvider.fetchInventory({ limit });
+    const listable = pvs.map(toVehicle).filter((v) => isListableVehicle({ year: v.year, price: v.price }));
+    const items = listable.filter(buildPriceSanityFilter(listable));
+    // A failed or empty refresh must never overwrite the last valid inventory.
+    if (items.length === 0) throw new CatalogUnavailableError();
+    // Stay well under the shared cache value limit for photo-heavy inventories.
+    return { at, data: gzipSync(JSON.stringify(items)).toString('base64') };
+  },
+  ['auto-connect', 'carapis-catalogue-v1'],
+  { revalidate: REVALIDATE_SECONDS },
+);
 
-function readDisk(): { at: number; items: Vehicle[] } | null {
-  try {
-    const parsed = JSON.parse(readFileSync(CACHE_FILE, 'utf8'));
-    if (Array.isArray(parsed?.items) && parsed.items.length) return parsed;
-  } catch {
-    /* no cache file yet */
-  }
-  return null;
+function usable(s: Snapshot | null): s is Snapshot {
+  return s !== null && Date.now() - s.at < MAX_AGE_MS;
 }
 
-function writeDisk(items: Vehicle[]): void {
-  try {
-    mkdirSync(CACHE_DIR, { recursive: true });
-    writeFileSync(CACHE_FILE, JSON.stringify({ at: Date.now(), items }));
-  } catch {
-    /* best effort */
-  }
-}
-
-/** Fetch fresh data from the provider and update both caches. */
-function refresh(): Promise<Vehicle[]> {
-  if (inflight) return inflight;
-  inflight = carapisProvider
-    .fetchInventory({ limit: LIVE_LIMIT })
-    .then((pvs) => {
-      // Keep only real, sellable listings (valid year + plausible price)...
-      const listable = pvs
-        .map(toVehicle)
-        .filter((v) => isListableVehicle({ year: v.year, price: v.price }));
-      // ...then drop listings with a corrupted (outlier) source price.
-      const keep = buildPriceSanityFilter(listable);
-      const items = listable.filter(keep);
-      if (items.length) {
-        cache = { at: Date.now(), items };
-        writeDisk(items);
-      }
-      return cache?.items ?? items;
-    })
-    .catch((err) => {
-      console.warn(
-        '[catalog] live refresh failed — serving cached data:',
-        err instanceof Error ? err.message : err,
-      );
-      return cache?.items ?? [];
-    })
-    .finally(() => {
-      inflight = null;
-    });
-  return inflight;
-}
-
-/** Load the catalogue: memory → disk → provider, always serving what we have. */
 async function loadAll(): Promise<Vehicle[]> {
-  // Warm the in-memory cache from disk on first use.
-  if (!cache) cache = readDisk();
-
-  if (cache) {
-    // Refresh in the background when stale, but never make the request block.
-    if (Date.now() - cache.at >= TTL_MS) void refresh();
-    return cache.items;
-  }
-
-  // Nothing cached anywhere yet — must fetch (blocking) at least once.
-  return refresh();
+  if (cache && Date.now() - cache.at < REVALIDATE_SECONDS * 1000) return cache.items;
+  if (inflight) return inflight;
+  inflight = readShared(process.env.CARAPIS_SOURCE_CODE ?? 'encar', LIVE_LIMIT)
+    .then(({ at, data }) => {
+      const snapshot: Snapshot = { at, items: JSON.parse(gunzipSync(Buffer.from(data, 'base64')).toString()) };
+      if (usable(snapshot)) cache = snapshot;
+      if (usable(cache)) return cache.items;
+      throw new CatalogUnavailableError();
+    })
+    .catch(() => {
+      if (usable(cache)) return cache.items;
+      throw new CatalogUnavailableError();
+    })
+    .finally(() => { inflight = null; });
+  return inflight;
 }
 
 /* ── In-memory query helpers ─────────────────────────────────────────────── */
@@ -303,7 +267,7 @@ export async function bySlugLive(slug: string): Promise<Vehicle | null> {
 export async function relatedLive(vehicle: Vehicle, limit = 3): Promise<Vehicle[]> {
   // Use only the already-loaded listing so the detail page never blocks on a
   // fresh full fetch. If the cache is cold, simply show none.
-  const all = cache && Date.now() - cache.at < TTL_MS ? cache.items : [];
+  const all = usable(cache) ? cache.items : [];
   const related = all.filter(
     (v) => v.id !== vehicle.id && (v.bodyType === vehicle.bodyType || v.brand === vehicle.brand),
   );

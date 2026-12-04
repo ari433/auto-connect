@@ -7,7 +7,7 @@ import { Section, SectionHeader } from '@/components/ui/section';
 import { ButtonLink } from '@/components/ui/button';
 import { VehicleGrid, EmptyState } from '@/components/vehicle/vehicle-grid';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export default async function HomePage() {
   // A single query drives both the hero and the grid, so a transient failure

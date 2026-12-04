@@ -9,7 +9,7 @@ import { Pagination } from '@/components/search/pagination';
 import { VehicleGrid, EmptyState } from '@/components/vehicle/vehicle-grid';
 import type { Facets, VehicleListResult } from '@/types/vehicle';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export const metadata: Metadata = {
   title: 'Inventari',

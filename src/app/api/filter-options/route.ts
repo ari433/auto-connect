@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getDependentOptions } from '@/lib/catalog';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 /**
  * Dependent options for the Marka → Modeli → Tipi → Motori filter dropdowns.
