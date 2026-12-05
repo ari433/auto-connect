@@ -12,6 +12,8 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { unstable_cache } from 'next/cache';
 import { after } from 'next/server';
+import { headers } from 'next/headers';
+import { readPriorCatalogue } from './catalog-warmup.mjs';
 import { pricingViaWorkload } from '@/lib/pricing-workload';
 import { readStoredSnapshot, saveStoredSnapshot } from './snapshot-store';
 import { CatalogUnavailableError } from './unavailable';
@@ -46,7 +48,7 @@ const LIVE_LIMIT = Number(process.env.CATALOG_LIVE_LIMIT ?? 40);
 // Fixed epoch so per-item timestamps are stable across renders (order-based).
 const EPOCH = Date.UTC(2026, 0, 1);
 
-function toVehicle(pv: ProviderVehicle, index: number): Vehicle {
+export function toVehicle(pv: ProviderVehicle, index: number): Vehicle {
   // Use the provider's EUR price directly when given (USD source), otherwise
   // run the KRW landed-cost pricing engine.
   const price = pv.priceEur ?? computePrice(pv.priceKrw, getPricingConfig()).price;
@@ -103,6 +105,8 @@ type Snapshot = { at: number; items: Vehicle[]; quotes: Record<string, Quote>; b
 let cache: Snapshot | null = null;
 let inflight: Promise<Snapshot> | null = null;
 let persistedWorkloadAt = 0;
+let priorCache: Snapshot | null = null;
+let priorRetryAfter = 0;
 
 // One catalogue snapshot shared by the storefront, filters and detail routes.
 // /tmp was isolated per serverless instance: a cold function seeing a 429
@@ -179,9 +183,22 @@ async function fetchSnapshot(): Promise<Snapshot> {
     return fallback;
   }
 
+  if (usable(priorCache) && Date.now() - priorCache.at < 180_000) return priorCache;
   const result = await primary;
   if (result) return result;
   if (usable(cache)) return cache;
+  // A prior production deployment can also serve its own bounded, safe
+  // catalogue during a provider outage. The platform only grants same-project
+  // access; the auth token never leaves the exact Vercel deployment hostname.
+  if (process.env.VERCEL_ENV === 'production' && source === 'encar' && Date.now() >= priorRetryAfter) {
+    priorRetryAfter = Date.now() + 60_000;
+    const oidc = process.env.VERCEL_OIDC_TOKEN ?? (await headers()).get('x-vercel-oidc-token');
+    const prior = await readPriorCatalogue(oidc, process.env.VERCEL_AUTOMATION_BYPASS_SECRET);
+    if (prior) {
+      priorCache = prior;
+      return prior;
+    }
+  }
   throw new CatalogUnavailableError();
 }
 
