@@ -8,8 +8,10 @@ const schema = z.object({ token: z.string().min(1) });
 
 export async function POST(req: NextRequest) {
   if (!adminTokenConfigured()) {
-    // No token configured — admin area is already open.
-    return NextResponse.json({ ok: true, open: true });
+    if (process.env.NODE_ENV === 'development' && process.env.VERCEL_ENV !== 'production') {
+      return NextResponse.json({ ok: true, open: true });
+    }
+    return NextResponse.json({ ok: false, error: 'Hyrja e adminit nuk është konfiguruar' }, { status: 503 });
   }
   try {
     const { token } = schema.parse(await req.json());

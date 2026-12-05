@@ -118,12 +118,15 @@ model Vehicle {
 
   // Commercial data — admin only.
   sourcePriceKrw Int?
+  sourcePriceUsd Int?
   landedCostEur  Int?
   // Final customer price produced by the pricing engine.
   price          Int
   // Manual admin override — when set it is shown instead of `price`, and it
   // survives every sync (never overwritten by the source).
   priceOverride  Int?
+  // PostgreSQL-generated effective public price, used by filters and sorting.
+  effectivePrice Int @default(dbgenerated())
   marginEur      Int    @default(0)
 
   status   VehicleStatus @default(AVAILABLE)
@@ -140,6 +143,7 @@ model Vehicle {
   @@index([status, featured])
   @@index([brand, model])
   @@index([price])
+  @@index([effectivePrice])
   @@index([year])
   // Retirement sweep after a full sync marks stale rows by syncedAt.
   @@index([syncedAt])
@@ -197,4 +201,19 @@ model PageView {
   @@index([createdAt])
   @@index([visitorId])
   @@index([path])
+}
+
+// Prices set by the operator, including listings not yet imported into Vehicle.
+model CatalogPriceOverride {
+  sourceRef String   @id
+  price     Int
+  updatedAt DateTime @updatedAt
+}
+
+// One replaceable, expiring copy of the last successful provider snapshot.
+model CatalogSnapshot {
+  key        String   @id
+  capturedAt DateTime
+  expiresAt  DateTime
+  data       String   @db.Text
 }

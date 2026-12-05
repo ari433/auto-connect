@@ -11,10 +11,10 @@ export async function GET(req: NextRequest) {
     const params = Object.fromEntries(req.nextUrl.searchParams.entries());
     const query = parseVehicleQuery(params);
     const result = await searchVehicles(query);
-    return NextResponse.json(result, { headers: { 'X-Catalog-Revision': 'shared-v1' } });
+    return NextResponse.json(result, { headers: { 'X-Catalog-Revision': 'shared-v2-pricing' } });
   } catch (error) {
     if (error instanceof CatalogUnavailableError) {
-      return NextResponse.json({ error: error.message }, { status: 503, headers: { 'Retry-After': '60', 'X-Catalog-Revision': 'shared-v1' } });
+      return NextResponse.json({ error: error.message }, { status: 503, headers: { 'Retry-After': '60', 'X-Catalog-Revision': 'shared-v2-pricing' } });
     }
     if (error instanceof ZodError) {
       return NextResponse.json(

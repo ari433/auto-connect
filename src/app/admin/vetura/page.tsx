@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { liveAdminVehicles } from '@/lib/catalog/live';
+import { isAuthorizedSession } from '@/lib/auth';
 import { safe } from '@/lib/db-safe';
 import { formatMileage, formatNumber, formatPrice, sizedImageUrl } from '@/lib/utils';
 import { encarListingUrl } from '@/lib/vehicles/encar';
@@ -11,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 const PAGE_SIZE = 30;
 
-function thumb(images: Prisma.JsonValue): string {
+function thumb(images: unknown): string {
   if (Array.isArray(images) && images.length) {
     const first = images[0] as { url?: string };
     if (first?.url) return sizedImageUrl(first.url, 'card');
@@ -24,6 +26,7 @@ export default async function AdminVehiclesPage({
 }: {
   searchParams: Promise<{ q?: string; page?: string }>;
 }) {
+  if (!(await isAuthorizedSession())) return null;
   const { q, page } = await searchParams;
   const p = Math.max(1, parseInt(page ?? '1', 10) || 1);
   const where: Prisma.VehicleWhereInput = q
@@ -37,9 +40,9 @@ export default async function AdminVehiclesPage({
       }
     : {};
 
-  const { vehicles, total } = await safe(
+  const dbInventory = await safe(
     async () => {
-      const [vehicles, total] = await Promise.all([
+      const [vehicles, total, catalogueCount] = await Promise.all([
         prisma.vehicle.findMany({
           where,
           orderBy: { createdAt: 'desc' },
@@ -48,16 +51,25 @@ export default async function AdminVehiclesPage({
           select: {
             id: true, slug: true, brand: true, model: true, variant: true,
             year: true, mileageKm: true, price: true, priceOverride: true,
-            landedCostEur: true, sourcePriceKrw: true,
+            landedCostEur: true, sourcePriceKrw: true, sourcePriceUsd: true,
             featured: true, hidden: true, images: true,
           },
         }),
         prisma.vehicle.count({ where }),
+        prisma.vehicle.count(),
       ]);
-      return { vehicles, total };
+      return { vehicles: vehicles.map((v) => ({ ...v, liveOnly: false as const })), total, catalogueCount };
     },
-    { vehicles: [], total: 0 },
+    undefined,
   );
+  const liveOnly = !dbInventory?.catalogueCount;
+  const liveInventory = liveOnly ? await safe(liveAdminVehicles, undefined) : undefined;
+  const liveMatch = liveInventory?.filter((v) =>
+    !q || [v.brand, v.model, v.variant, v.slug].some((part) => part?.toLowerCase().includes(q.toLowerCase())),
+  ) ?? [];
+  const vehicles = liveOnly ? liveMatch.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : dbInventory?.vehicles ?? [];
+  const total = liveOnly ? liveMatch.length : dbInventory?.total ?? 0;
+  const canStorePrices = Boolean(process.env.DATABASE_URL) && dbInventory != null;
 
   // Portfolio totals across every visible vehicle whose real cost is known, so
   // the operator can see total spend, total web value and total profit at a
@@ -97,6 +109,13 @@ export default async function AdminVehiclesPage({
           </span>
         }
       />
+
+      {liveOnly ? (
+        <p className="mb-4 text-sm text-ink-muted">
+          {liveInventory ? 'Veturat nga furnizuesi live. Çmimi burimor nuk shfaqet në web.' : 'Burimi i veturave përkohësisht nuk po jep të dhëna.'}
+          {!canStorePrices ? ' Databaza nuk është në dispozicion; ndryshimet nuk mund të ruhen.' : ''}
+        </p>
+      ) : null}
 
       {/* Portfolio totals — real cost vs. web value vs. profit */}
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -140,7 +159,7 @@ export default async function AdminVehiclesPage({
             <thead>
               <tr className="border-b border-surface-border text-left text-[0.7rem] uppercase tracking-wide text-ink-faint">
                 <th className="px-4 py-3 font-semibold">Vetura</th>
-                <th className="px-4 py-3 font-semibold">Kosto reale</th>
+                <th className="px-4 py-3 font-semibold">Çmimi nga burimi / kosto</th>
                 <th className="px-4 py-3 font-semibold">Çmimi në web</th>
                 <th className="px-4 py-3 font-semibold">Fitimi</th>
                 <th className="px-4 py-3 font-semibold">Menaxho</th>
@@ -187,11 +206,16 @@ export default async function AdminVehiclesPage({
                         {cost != null ? (
                           <div className="font-semibold tabular-nums text-ink">{formatPrice(cost)}</div>
                         ) : (
-                          <div className="text-ink-faint">—</div>
+                          <div className="text-ink-faint">{v.sourcePriceKrw == null && v.sourcePriceUsd == null ? 'Nuk u dha nga burimi' : 'Pa kosto të llogaritur'}</div>
                         )}
                         {v.sourcePriceKrw != null ? (
                           <div className="text-[0.7rem] text-ink-faint tabular-nums">
                             Koreja: {formatNumber(v.sourcePriceKrw)} ₩
+                          </div>
+                        ) : null}
+                        {v.sourcePriceUsd != null ? (
+                          <div className="text-[0.7rem] text-ink-faint tabular-nums">
+                            Burimi: {formatNumber(v.sourcePriceUsd)} USD
                           </div>
                         ) : null}
                         {encar ? (
@@ -232,7 +256,10 @@ export default async function AdminVehiclesPage({
                       </td>
                       <td className="px-4 py-3">
                         <VehicleEditor
+                          key={`${v.id}-${v.priceOverride ?? v.price}`}
                           id={v.id}
+                          liveOnly={v.liveOnly}
+                          disabled={!canStorePrices}
                           sourcePrice={v.price}
                           priceOverride={v.priceOverride}
                           featured={v.featured}
