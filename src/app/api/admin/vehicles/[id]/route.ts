@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
+import { pricingViaWorkload, pricingWorkload } from '@/lib/pricing-workload';
 import { isAuthorizedRequest } from '@/lib/auth';
 import { liveAdminVehicles } from '@/lib/catalog/live';
 import { CatalogUnavailableError } from '@/lib/catalog/unavailable';
@@ -51,10 +52,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (!(await liveAdminVehicles()).some((v) => v.id === id)) {
         return NextResponse.json({ error: 'Vetura nuk u gjet' }, { status: 404 });
       }
-      await prisma.$transaction(async (tx) => {
-        await saveOverride(tx, id, price);
-        await tx.vehicle.updateMany({ where: { sourceRef: id }, data: { priceOverride: price } });
-      });
+      if (pricingViaWorkload) {
+        await pricingWorkload({ op: 'write-override', ref: id, price }, 4500);
+      } else {
+        await prisma.$transaction(async (tx) => {
+          await saveOverride(tx, id, price);
+          await tx.vehicle.updateMany({ where: { sourceRef: id }, data: { priceOverride: price } });
+        });
+      }
       return NextResponse.json({ ok: true, vehicle: { id, priceOverride: price } });
     }
     const vehicle = await prisma.$transaction(async (tx) => {

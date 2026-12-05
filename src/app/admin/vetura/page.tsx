@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { pricingViaWorkload } from '@/lib/pricing-workload';
 import { liveAdminVehicles } from '@/lib/catalog/live';
 import { isAuthorizedSession } from '@/lib/auth';
 import { safe } from '@/lib/db-safe';
@@ -40,7 +41,7 @@ export default async function AdminVehiclesPage({
       }
     : {};
 
-  const dbInventory = await safe(
+  const dbInventory = pricingViaWorkload ? undefined : await safe(
     async () => {
       const [vehicles, total, catalogueCount] = await Promise.all([
         prisma.vehicle.findMany({
@@ -69,12 +70,12 @@ export default async function AdminVehiclesPage({
   ) ?? [];
   const vehicles = liveOnly ? liveMatch.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE) : dbInventory?.vehicles ?? [];
   const total = liveOnly ? liveMatch.length : dbInventory?.total ?? 0;
-  const canStorePrices = Boolean(process.env.DATABASE_URL) && dbInventory != null;
+  const canStorePrices = pricingViaWorkload || (Boolean(process.env.DATABASE_URL) && dbInventory != null);
 
   // Portfolio totals across every visible vehicle whose real cost is known, so
   // the operator can see total spend, total web value and total profit at a
   // glance (not just the current page).
-  const totals = await safe(
+  const totals = pricingViaWorkload ? undefined : await safe(
     () =>
       prisma.$queryRaw<
         { cost: bigint; web: bigint; profit: bigint; withcost: bigint }[]

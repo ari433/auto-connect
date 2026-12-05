@@ -16,6 +16,7 @@ import type { Facets, Vehicle, VehicleListResult } from '@/types/vehicle';
 import type { VehicleQuery } from '@/lib/search/query';
 import type { DependentOptions } from '@/lib/search/engine';
 import { prisma } from '@/lib/prisma';
+import { pricingViaWorkload } from '@/lib/pricing-workload';
 import * as db from '@/lib/search/engine';
 import * as live from './live';
 import { enrichVehicleDetail } from './enrich';
@@ -23,6 +24,7 @@ import { enrichVehicleDetail } from './enrich';
 export type CatalogMode = 'db' | 'live';
 
 function resolveMode(): CatalogMode {
+  if (pricingViaWorkload) return 'live';
   const explicit = process.env.CATALOG_SOURCE?.trim().toLowerCase();
   if (explicit === 'db' || explicit === 'live') return explicit;
   // No explicit choice: use the database when one is configured, else live.
@@ -31,7 +33,7 @@ function resolveMode(): CatalogMode {
 
 export const catalogMode: CatalogMode = resolveMode();
 
-const isDbMode = catalogMode === 'db';
+const isDbMode = catalogMode === 'db' && !pricingViaWorkload;
 
 /**
  * Whether the database currently holds public inventory. Cached briefly so the

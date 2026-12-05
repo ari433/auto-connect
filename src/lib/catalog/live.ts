@@ -12,6 +12,7 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { unstable_cache } from 'next/cache';
 import { after } from 'next/server';
+import { pricingViaWorkload } from '@/lib/pricing-workload';
 import { readStoredSnapshot, saveStoredSnapshot } from './snapshot-store';
 import { CatalogUnavailableError } from './unavailable';
 import { readOverrides } from './overrides';
@@ -101,6 +102,7 @@ type Quote = { krw: number | null; usd: number | null };
 type Snapshot = { at: number; items: Vehicle[]; quotes: Record<string, Quote>; bridge?: boolean };
 let cache: Snapshot | null = null;
 let inflight: Promise<Snapshot> | null = null;
+let persistedWorkloadAt = 0;
 
 // One catalogue snapshot shared by the storefront, filters and detail routes.
 // /tmp was isolated per serverless instance: a cold function seeing a 429
@@ -121,7 +123,7 @@ const readShared = unstable_cache(
     const data = gzipSync(JSON.stringify({ items, quotes })).toString('base64');
     // Never let a keyless preview copy a bundled development fixture into the
     // shared production database. Production already disallows fake inventory.
-    if (process.env.VERCEL_ENV === 'production' || process.env.CARAPIS_API_KEY) {
+    if (!pricingViaWorkload && (process.env.VERCEL_ENV === 'production' || process.env.CARAPIS_API_KEY)) {
       await saveStoredSnapshot(snapshotKey(_source, limit), at, at + Math.min(MAX_AGE_MS, 24 * 3600_000), data);
     }
     return { at, data };
@@ -147,10 +149,16 @@ function decodeSnapshot({ at, data, bridge }: { at: number; data: string; bridge
 async function fetchSnapshot(): Promise<Snapshot> {
   const source = process.env.CARAPIS_SOURCE_CODE ?? 'encar';
   const primary = readShared(source, LIVE_LIMIT)
-    .then(decodeSnapshot)
-    .then((snapshot) => {
+    .then(async (data) => {
+      const snapshot = decodeSnapshot(data);
       if (!usable(snapshot)) return null;
       if (!cache || snapshot.at >= cache.at) cache = snapshot;
+      if (pricingViaWorkload && snapshot.at > persistedWorkloadAt) {
+        await saveStoredSnapshot(snapshotKey(source, LIVE_LIMIT), snapshot.at,
+          snapshot.at + Math.min(MAX_AGE_MS, 24 * 3600_000), data.data)
+          .then(() => { persistedWorkloadAt = Math.max(persistedWorkloadAt, snapshot.at); })
+          .catch(() => undefined);
+      }
       return snapshot;
     })
     .catch(() => null);

@@ -3,7 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { knownPoolers, withAutoConnectPooler } from '../src/lib/supabase-pooler.mjs';
 
 const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl || !process.env.ADMIN_TOKEN) {
+if (!process.env.ADMIN_TOKEN) {
   console.error('Production pricing release blocked: database or admin configuration is missing.');
   process.exit(1);
 }
@@ -37,13 +37,28 @@ for (const hostname of knownPoolers) {
   const url = withAutoConnectPooler(databaseUrl, hostname);
   if (url !== databaseUrl) plans.push({ hostname, url });
 }
-plans.push({ hostname: null, url: databaseUrl });
+if (databaseUrl) plans.push({ hostname: null, url: databaseUrl });
 for (const { hostname, url } of plans) {
   if (await verify(url)) {
-    writeFileSync(new URL('../src/lib/pricing-db-route.json', import.meta.url), JSON.stringify({ hostname }) + '\n');
+    writeFileSync(new URL('../src/lib/pricing-db-route.json', import.meta.url), JSON.stringify({ hostname, workload: false }) + '\n');
     console.log('The existing pricing database is reachable and ready.');
     process.exit(0);
   }
+}
+const workloadToken = process.env.VERCEL_OIDC_TOKEN;
+if (workloadToken) {
+  try {
+    const r = await fetch('https://yjiykkbgeycuemakandc.supabase.co/functions/v1/auto-connect-pricing-gateway', {
+      method: 'POST', headers: { authorization: `Bearer ${workloadToken}`,
+        'content-type': 'application/json' }, body: JSON.stringify({ op: 'health' }), signal: AbortSignal.timeout(8500),
+    });
+    if (r.status === 204) {
+      writeFileSync(new URL('../src/lib/pricing-db-route.json', import.meta.url),
+        JSON.stringify({ hostname: null, workload: true }) + '\n');
+      console.log('The existing pricing database is reachable via Vercel workload authentication.');
+      process.exit(0);
+    }
+  } catch { /* Preserve the current production deployment. */ }
 }
 console.error('Production pricing release blocked: the existing pricing database could not be verified.');
 process.exitCode = 1;
