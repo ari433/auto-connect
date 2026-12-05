@@ -217,3 +217,9 @@ model CatalogSnapshot {
   expiresAt  DateTime
   data       String   @db.Text
 }
+
+model EncarQuoteBudget {
+  day           DateTime  @id @db.Date
+  used          Int       @db.SmallInt
+  lastSuccessAt DateTime? @db.Timestamptz(3)
+}

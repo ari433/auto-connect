@@ -31,19 +31,60 @@ function json(value: unknown) {
   return Response.json(value, { headers: { 'Cache-Control': 'no-store' } });
 }
 
-async function rest(path: string, params?: Record<string, string>, body?: unknown) {
+async function rest(path: string, params?: Record<string, string>, body?: unknown, method?: string) {
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!key) throw new Error('storage unavailable');
   const url = new URL(`${Deno.env.get('SUPABASE_URL')}/rest/v1/${path}`);
   url.search = new URLSearchParams(params).toString();
   const r = await fetch(url, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
     headers: { apikey: key, authorization: 'Bearer ' + key, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(4800),
   });
   if (!r.ok) throw new Error('storage unavailable');
   return r;
+}
+
+type Quote = { krw: number; available: boolean | null };
+const quoteCache = new Map<string, { expiresAt: number; quote: Quote }>();
+const quoteInflight = new Map<string, Promise<Quote | null>>();
+
+async function fetchEncarQuote(id: string): Promise<Quote | null> {
+  const key = await (await rest('rpc/ac_encar_quote_key', undefined, {})).json();
+  if (typeof key !== 'string' || !key) return null;
+  const url = new URL('https://api.encar-api.com/api/car');
+  url.searchParams.set('id', id);
+  const r = await fetch(url, {
+    headers: { 'x-api-key': key, accept: 'application/json' },
+    redirect: 'error', signal: AbortSignal.timeout(4800),
+  });
+  if (!r.ok) return null;
+  const data = await r.json();
+  const row = data.car ?? data.data ?? data;
+  const units = Number(row.Price);
+  if (String(row.Id ?? row.id) !== id || !Number.isSafeInteger(units) || units <= 0 ||
+      units > 1_000_000) return null;
+  const quote = { krw: units * 10_000, available: typeof row.available === 'boolean' ? row.available : null };
+  // Provider terms permit a short-lived cache only; quotes are not persisted.
+  const now = Date.now();
+  for (const [ref, entry] of quoteCache) if (entry.expiresAt <= now) quoteCache.delete(ref);
+  quoteCache.set(id, { expiresAt: now + 240_000, quote });
+  const finished = new Date(now).toISOString();
+  // Verify a real response without storing the vehicle, quote, or credential.
+  await rest('EncarQuoteBudget', { day: 'eq.' + finished.slice(0, 10) }, { lastSuccessAt: finished }, 'PATCH')
+    .catch(() => undefined);
+  return quote;
+}
+
+async function encarQuote(id: string) {
+  const cached = quoteCache.get(id);
+  if (cached && cached.expiresAt > Date.now()) return cached.quote;
+  const pending = quoteInflight.get(id);
+  if (pending) return pending;
+  const request = fetchEncarQuote(id).finally(() => quoteInflight.delete(id));
+  quoteInflight.set(id, request);
+  return request;
 }
 
 Deno.serve(async (req) => {
@@ -66,6 +107,11 @@ Deno.serve(async (req) => {
     }
     if (identity.environment !== 'production') return output(403);
 
+    if (body.op === 'encar-quote') {
+      if (typeof body.id !== 'string' || !/^\d{6,12}$/.test(body.id)) return output(400);
+      const quote = await encarQuote(body.id);
+      return quote ? json(quote) : output(503);
+    }
     if (body.op === 'overrides') {
       if (!Array.isArray(body.refs) || body.refs.length === 0 || body.refs.length > 150 ||
           !body.refs.every((r: unknown) => typeof r === 'string' && REF.test(r))) return output(400);

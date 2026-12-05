@@ -3,7 +3,23 @@ import { carapisProvider } from '../src/lib/providers/carapis';
 import { buildPriceSanityFilter } from '../src/lib/vehicles/price-sanity';
 import { isListableVehicle } from '../src/lib/vehicles/listable';
 import { toVehicle } from '../src/lib/catalog/live';
+import { encarCarIdFromUrl } from '../src/lib/vehicles/encar';
+import type { Vehicle } from '../src/types/vehicle';
 import { readPriorCatalogue } from '../src/lib/catalog/catalog-warmup.mjs';
+
+// Check one actual listed vehicle, without logging or persisting its quotation.
+async function verifyEditorQuote(items: Vehicle[], token: string | undefined) {
+  if (!token) return;
+  const id = items.flatMap(v => v.images.map(i => encarCarIdFromUrl(i.url))).find(Boolean);
+  if (!id) return;
+  try {
+    const r = await fetch('https://yjiykkbgeycuemakandc.supabase.co/functions/v1/auto-connect-pricing-gateway', {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ op: 'encar-quote', id }), redirect: 'error', signal: AbortSignal.timeout(8500),
+    });
+    if (r.ok && Number.isSafeInteger((await r.json()).krw)) console.log('An original Encar quotation was verified.');
+  } catch { /* A quote-provider outage must never stop catalogue deployment. */ }
+}
 
 async function warm() {
   const token = process.env.VERCEL_OIDC_TOKEN;
@@ -36,6 +52,7 @@ async function warm() {
         });
         if (result.ok) {
           console.log('Catalogue warmed from the existing provider before deployment.');
+          await verifyEditorQuote(items, token);
           return;
         }
       }
@@ -44,6 +61,7 @@ async function warm() {
   const prior = await readPriorCatalogue(token, process.env.VERCEL_AUTOMATION_BYPASS_SECRET);
   if (prior) {
     console.log('Previous production catalogue verified as a bounded backup.');
+    await verifyEditorQuote(prior.items, token);
     return;
   }
   console.error('Production pricing release blocked: neither the source nor the backup catalogue is reachable.');

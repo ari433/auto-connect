@@ -9,6 +9,7 @@ import { formatMileage, formatNumber, formatPrice, sizedImageUrl } from '@/lib/u
 import { encarListingUrl } from '@/lib/vehicles/encar';
 import { PageHeader, Card, EmptyRow, StatCard } from '../ui';
 import { VehicleEditor } from './vehicle-editor';
+import { SourceQuote } from './source-quote';
 
 export const dynamic = 'force-dynamic';
 
@@ -219,6 +220,7 @@ export default async function AdminVehiclesPage({
                             Burimi: {formatNumber(v.sourcePriceUsd)} USD
                           </div>
                         ) : null}
+                        {encar && pricingViaWorkload ? <SourceQuote id={v.id} /> : null}
                         {encar ? (
                           <a
                             href={encar}
