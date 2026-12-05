@@ -1,4 +1,6 @@
 import { PrismaClient } from '@prisma/client';
+import { withAutoConnectPooler } from './supabase-pooler.mjs';
+import routing from './pricing-db-route.json';
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -30,7 +32,7 @@ export const prisma =
     // that mode; if one is, it fails gracefully behind a safe() wrapper.
     datasources: {
       db: {
-        url: withConnectTimeout(process.env.DATABASE_URL || PLACEHOLDER_URL),
+        url: withConnectTimeout(withAutoConnectPooler(process.env.DATABASE_URL || PLACEHOLDER_URL, routing.hostname)),
       },
     },
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
