@@ -5,6 +5,7 @@ import { encarCarIdFromUrl } from '@/lib/vehicles/encar';
 import { pricingViaWorkload, pricingWorkload } from '@/lib/pricing-workload';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 25;
 const privateHeaders = { 'Cache-Control': 'private, no-store' };
 const respond = (body: object, status: number) => NextResponse.json(body, { status, headers: privateHeaders });
 
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return null;
     }).find(Boolean);
     if (!linkId || !pricingViaWorkload) return respond({ error: 'Nuk u gjet çmimi automatik. Provo linkun në Encar.' }, 503);
-    const quote = await pricingWorkload<{ krw: number; available: boolean | null }>({ op: 'encar-quote', id: linkId }, 7500);
+    const quote = await pricingWorkload<{ krw: number; available: boolean | null }>({ op: 'encar-quote', id: linkId }, 16_000);
     if (!quote || !Number.isSafeInteger(quote.krw) || quote.krw <= 0) {
       return respond({ error: 'Encar nuk e dha çmimin. Provo linkun në Encar.' }, 503);
     }

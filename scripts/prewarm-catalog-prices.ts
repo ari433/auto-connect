@@ -15,7 +15,7 @@ async function verifyEditorQuote(items: Vehicle[], token: string | undefined) {
   try {
     const r = await fetch('https://yjiykkbgeycuemakandc.supabase.co/functions/v1/auto-connect-pricing-gateway', {
       method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ op: 'encar-quote', id }), redirect: 'error', signal: AbortSignal.timeout(8500),
+      body: JSON.stringify({ op: 'encar-quote', id }), redirect: 'error', signal: AbortSignal.timeout(17_000),
     });
     if (r.ok && Number.isSafeInteger((await r.json()).krw)) console.log('An original Encar quotation was verified.');
   } catch { /* A quote-provider outage must never stop catalogue deployment. */ }

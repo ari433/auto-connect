@@ -55,16 +55,28 @@ async function fetchEncarQuote(id: string): Promise<Quote | null> {
   if (typeof key !== 'string' || !key) return null;
   const url = new URL('https://api.encar-api.com/api/car');
   url.searchParams.set('id', id);
-  const r = await fetch(url, {
-    headers: { 'x-api-key': key, accept: 'application/json' },
-    redirect: 'error', signal: AbortSignal.timeout(4800),
-  });
-  if (!r.ok) return null;
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      headers: { 'x-api-key': key, accept: 'application/json' },
+      redirect: 'error', signal: AbortSignal.timeout(12_000),
+    });
+  } catch (error) {
+    console.warn('[encar quote] provider request did not complete', error instanceof Error ? error.name : 'Error');
+    return null;
+  }
+  if (!r.ok) {
+    console.warn('[encar quote] provider rejected request', r.status);
+    return null;
+  }
   const data = await r.json();
   const row = data.car ?? data.data ?? data;
   const units = Number(row.Price);
   if (String(row.Id ?? row.id) !== id || !Number.isSafeInteger(units) || units <= 0 ||
-      units > 1_000_000) return null;
+      units > 1_000_000) {
+    console.warn('[encar quote] provider response did not contain a matching price');
+    return null;
+  }
   const quote = { krw: units * 10_000, available: typeof row.available === 'boolean' ? row.available : null };
   // Provider terms permit a short-lived cache only; quotes are not persisted.
   const now = Date.now();
