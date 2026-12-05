@@ -26,8 +26,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!isAuthorizedRequest(req)) {
     return NextResponse.json({ error: 'I paautorizuar' }, { status: 401 });
   }
+  // Next can rewrite nextUrl's hostname behind a reverse proxy. Compare
+  // browser Origin against the actual request Host instead, and require HTTPS
+  // on Vercel. The admin cookie remains host-only and SameSite.
   const origin = req.headers.get('origin');
-  if ((origin && origin !== req.nextUrl.origin) || req.headers.get('sec-fetch-site') === 'cross-site') {
+  const host = req.headers.get('host');
+  const scheme = process.env.VERCEL ? 'https:' : req.nextUrl.protocol;
+  if ((origin && (!host || origin !== `${scheme}//${host}`)) ||
+      req.headers.get('sec-fetch-site') === 'cross-site') {
     return NextResponse.json({ error: 'Kërkesë e palejuar' }, { status: 403 });
   }
   const { id } = await params;
