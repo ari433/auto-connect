@@ -17,7 +17,7 @@ export function listingPhotoUrls(payload: unknown, id: string): string[] {
       if (!Array.isArray(list)) continue;
       for (const image of list) {
         const item = row(image);
-        const path = typeof image === 'string' ? image : item?.path ?? item?.url ?? item?.original_url;
+        const path = typeof image === 'string' ? image : item?.location ?? item?.path ?? item?.url ?? item?.original_url;
         if (typeof path !== 'string' || path.length > 450) continue;
         let url: URL;
         try { url = new URL(path, 'https://ci.encar.com/'); } catch { continue; }

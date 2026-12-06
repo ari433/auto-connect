@@ -9,7 +9,7 @@ const cdn = 'https://ci.encar.com';
 
 test('keeps every supplier-provided photo, normalizing paths and deduplicating', () => {
   const Photos = Array.from({ length: 24 }, (_, n) => '/carpicture' + path(n + 1));
-  const urls = listingPhotoUrls({ car: { Id: id, Photos, details: { photos: [{ path: path(1) }, { path: path(25) }] } } }, id);
+  const urls = listingPhotoUrls({ car: { Id: id, Photos, details: { photos: [{ path: path(1) }, { location: '/carpicture' + path(25) }] } } }, id);
   assert.equal(urls.length, 25);
   assert.equal(urls[24], cdn + path(25));
 });
