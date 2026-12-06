@@ -12,7 +12,8 @@
  */
 import { fetchVehicleDetail } from '@/lib/providers/carapis';
 import { idFromSlug } from '@/lib/vehicles/slug';
-import type { Vehicle, VehicleImage } from '@/types/vehicle';
+import type { Vehicle } from '@/types/vehicle';
+import { mergeVehiclePhotos } from '@/lib/vehicles/photos';
 
 const TTL_MS = Number(process.env.CATALOG_LIVE_TTL_MS ?? 1_800_000);
 // The per-vehicle endpoint responds in ~3s; allow comfortable margin so full
@@ -54,12 +55,7 @@ export async function enrichVehicleDetail(base: Vehicle): Promise<Vehicle> {
   if (!detail) return base;
   if (cached?.detail !== detail) cache.set(ref, { at: Date.now(), detail });
 
-  const images: VehicleImage[] = detail.imageUrls.length
-    ? detail.imageUrls.map((url, i) => ({
-        url,
-        alt: `${base.brand} ${base.model}${base.variant ? ` ${base.variant}` : ''} — foto ${i + 1}`,
-      }))
-    : base.images;
+  const images = mergeVehiclePhotos(base.images, detail.imageUrls, [base.brand, base.model, base.variant].filter(Boolean).join(' '));
 
   const merged: Vehicle = {
     ...base,

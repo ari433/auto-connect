@@ -146,7 +146,7 @@ export default async function VehiclePage({
         <div className="container grid gap-10 lg:grid-cols-[1.5fr_1fr] lg:gap-12">
           {/* Left: gallery + details */}
           <div className="min-w-0">
-            <Gallery images={vehicle.images} title={name} />
+            <Gallery key={vehicle.slug} slug={vehicle.slug} images={vehicle.images} title={name} />
 
             <div className="mt-12">
               <h2 className="text-display-sm">Përshkrimi</h2>

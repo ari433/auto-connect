@@ -356,15 +356,11 @@ function extractImages(raw: RawVehicle): string[] {
   const main = photoUrl(pick(raw, 'thumb', 'main_image'));
   if (main) out.push(main);
 
-  const src = pick(raw, 'photos', 'images', 'image_urls', 'pictures', 'gallery');
-  if (Array.isArray(src)) {
-    for (const item of src) {
-      const url = photoUrl(item);
-      if (url) out.push(url);
-    }
-  } else if (typeof src === 'string') {
-    for (const s of src.split(',')) {
-      const url = resolveUrl(s.trim());
+  for (const key of ['photos', 'images', 'image_urls', 'pictures', 'gallery']) {
+    const source = pick(raw, key);
+    const group = Array.isArray(source) ? source : typeof source === 'string' ? source.split(',') : [];
+    for (const item of group) {
+      const url = photoUrl(typeof item === 'string' ? item.trim() : item);
       if (url) out.push(url);
     }
   }

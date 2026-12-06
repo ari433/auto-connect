@@ -1,3 +1,4 @@
+import { listingPhotoUrls } from './encar-photos.ts';
 import { createRemoteJWKSet, jwtVerify } from 'npm:jose@5.10.0';
 const issuer = 'https://oidc.vercel.com';
 const team = 'ari8';
@@ -99,6 +100,43 @@ async function encarQuote(id: string) {
   return request;
 }
 
+
+const galleryCache = new Map<string, { until: number; urls: string[] }>();
+const galleryInflight = new Map<string, Promise<string[] | null>>();
+
+async function fetchEncarGallery(id: string): Promise<string[] | null> {
+  const key = await (await rest('rpc/ac_encar_gallery_key', undefined, {})).json();
+  if (typeof key !== 'string' || !key) return null;
+  const url = new URL('https://api.encar-api.com/api/car');
+  url.searchParams.set('id', id);
+  const response = await fetch(url, {
+    headers: { 'x-api-key': key, accept: 'application/json' },
+    redirect: 'error', signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) {
+    console.info('[encar gallery] upstream status', response.status);
+    return response.status === 404 ? [] : null;
+  }
+  const photos = listingPhotoUrls(await response.json(), id);
+  console.info('[encar gallery] source photos', photos.length);
+  return photos;
+}
+
+async function encarGallery(id: string): Promise<string[] | null> {
+  const now = Date.now();
+  for (const [key, entry] of galleryCache) if (entry.until <= now) galleryCache.delete(key);
+  const cached = galleryCache.get(id);
+  if (cached) return cached.urls;
+  const pending = galleryInflight.get(id);
+  if (pending) return pending;
+  const request = fetchEncarGallery(id).then((urls) => {
+    if (urls) galleryCache.set(id, { until: Date.now() + 120_000, urls });
+    return urls;
+  }).catch(() => null).finally(() => galleryInflight.delete(id));
+  galleryInflight.set(id, request);
+  return request;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return output(405);
   const header = req.headers.get('authorization') ?? '';
@@ -119,6 +157,11 @@ Deno.serve(async (req) => {
     }
     if (identity.environment !== 'production') return output(403);
 
+    if (body.op === 'encar-gallery') {
+      if (typeof body.id !== 'string' || !/^\d{6,12}$/.test(body.id)) return output(400);
+      const urls = await encarGallery(body.id);
+      return urls ? json({ urls }) : output(503);
+    }
     if (body.op === 'encar-quote') {
       if (typeof body.id !== 'string' || !/^\d{6,12}$/.test(body.id)) return output(400);
       const quote = await encarQuote(body.id);
