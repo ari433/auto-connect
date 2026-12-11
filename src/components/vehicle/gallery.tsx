@@ -9,9 +9,13 @@ import { cn } from '@/lib/utils';
 
 export function Gallery({ images, title, slug }: { images: VehicleImageType[]; title: string; slug: string }) {
   const [active, setActive] = useState(0);
-  const [more, setMore] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState<{ slug: string; images: VehicleImageType[] } | null>(null);
   const strip = useRef<HTMLDivElement>(null);
-  const all = useMemo(() => mergeVehiclePhotos(images, more, title), [images, more, title]);
+  const all = useMemo(() => {
+    const base = mergeVehiclePhotos(images, [], title);
+    const detailed = loaded?.slug === slug ? mergeVehiclePhotos(loaded.images, [], title) : [];
+    return detailed.length > base.length ? detailed : base;
+  }, [images, loaded, slug, title]);
   const position = Math.min(active, Math.max(0, all.length - 1));
   const current = all[position] ?? { url: '', alt: title };
 
@@ -22,7 +26,7 @@ export function Gallery({ images, title, slug }: { images: VehicleImageType[]; t
       .then((response) => response.ok ? response.json() : null)
       .then((data: { images?: VehicleImageType[] } | null) => {
         if (!controller.signal.aborted && Array.isArray(data?.images)) {
-          setMore(data.images.map((image) => image.url));
+          setLoaded({ slug, images: data.images });
         }
       })
       .catch(() => { /* The photos already visible remain available. */ })

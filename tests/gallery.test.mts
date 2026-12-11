@@ -26,3 +26,25 @@ test('merge keeps base cover plus extra views without duplicate resized Encar ph
   assert.equal(images[0].alt, 'Cover');
   assert.equal(images.at(-1)?.alt, 'Mercedes | Foto 22');
 });
+
+import { parseCarapisGallery } from '../src/lib/providers/carapis/gallery.ts';
+
+const carapisId = '28db3a5c-40c4-4035-b793-92e0070df027';
+test('reads full gallery for a hosted Carapis listing and recovers exact Encar id', () => {
+  const photos = Array.from({ length: 30 }, (_, n) => ({
+    url: '/apix/photos/photo/synthetic-' + n + '.jpg',
+    original_url: cdn + path(n + 1),
+  }));
+  const result = parseCarapisGallery({ id: carapisId, source_code: 'encar', photos: [...photos, photos[0]] }, carapisId);
+  assert.equal(result.urls.length, 30);
+  assert.equal(result.encarId, id);
+  assert.equal(result.urls[0], 'https://data.carapis.com/apix/photos/photo/synthetic-0.jpg');
+});
+
+test('gallery fallback rejects wrong or removed listings, untrusted hosts and mixed Encar ids', () => {
+  const payload = { id: carapisId, source_code: 'encar', photos: [{ url: 'https://untrusted.test/photo.jpg' }] };
+  assert.deepEqual(parseCarapisGallery(payload, 'wrong'), { urls: [], encarId: null });
+  assert.deepEqual(parseCarapisGallery(payload, carapisId), { urls: [], encarId: null });
+  assert.deepEqual(parseCarapisGallery({ ...payload, is_available: false, photos: [{ url: cdn + path(1) }] }, carapisId), { urls: [], encarId: null });
+  assert.deepEqual(parseCarapisGallery({ ...payload, photos: [{ url: cdn + path(1) }, { url: cdn + path(2).replace(id, '43069999') }] }, carapisId), { urls: [], encarId: null });
+});

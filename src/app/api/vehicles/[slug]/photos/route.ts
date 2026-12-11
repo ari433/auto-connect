@@ -1,4 +1,6 @@
 import { getVehicleBySlug } from '@/lib/catalog';
+import { fetchCarapisGallery } from '@/lib/providers/carapis/gallery';
+import { idFromSlug } from '@/lib/vehicles/slug';
 import { pricingWorkload } from '@/lib/pricing-workload';
 import { encarCarIdFromUrl } from '@/lib/vehicles/encar';
 import { mergeVehiclePhotos } from '@/lib/vehicles/photos';
@@ -24,12 +26,31 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   }
   const title = [vehicle.brand, vehicle.model, vehicle.variant].filter(Boolean).join(' ');
   const base = mergeVehiclePhotos(vehicle.images, [], title);
-  const id = base.map(({ url }) => new URL(url)).filter((url) => url.origin === 'https://ci.encar.com')
+  let id = base.map(({ url }) => new URL(url)).filter((url) => url.origin === 'https://ci.encar.com')
     .map((url) => encarCarIdFromUrl(url.pathname)).find(Boolean);
-  if (!id) return Response.json({ images: base }, { headers: browserCache });
-  const gallery = await pricingWorkload<{ urls: string[] }>({ op: 'encar-gallery', id }, 16_000).catch(() => null);
-  const images = mergeVehiclePhotos(base, Array.isArray(gallery?.urls) ? gallery.urls : [], title);
+  let images = base;
+  const ref = idFromSlug(slug);
+  // Carapis-hosted thumbnails no longer carry the Encar listing id. Ask the
+  // detail API for this exact UUID rather than guessing from model/year.
+  if (!id && ref) {
+    const detail = await fetchCarapisGallery(ref);
+    const detailed = mergeVehiclePhotos([], detail.urls, title);
+    if (detailed.length > images.length) images = detailed;
+    id = detail.encarId;
+  }
+  if (id) {
+    const gallery = await pricingWorkload<{ urls: string[] }>({ op: 'encar-gallery', id }, 16_000).catch(() => null);
+    if (Array.isArray(gallery?.urls)) {
+      const extra = mergeVehiclePhotos([], gallery.urls, title);
+      const hasOriginals = images.some((image) => new URL(image.url).origin === 'https://ci.encar.com');
+      // A full source gallery replaces hosted copies rather than counting
+      // the same angles twice. Keep the richer catalogue gallery if it wins.
+      if (hasOriginals) images = mergeVehiclePhotos(images, gallery.urls, title);
+      else if (extra.length > images.length) images = extra;
+    }
+  }
   return Response.json({ images }, {
-    headers: gallery ? browserCache : { 'Cache-Control': 'public, max-age=15', 'CDN-Cache-Control': 'public, s-maxage=30' },
+    headers: images.length > base.length ? browserCache :
+      { 'Cache-Control': 'public, max-age=15', 'CDN-Cache-Control': 'public, s-maxage=30' },
   });
 }
